@@ -1,10 +1,12 @@
 package com.komanda.kiosk.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -111,10 +114,15 @@ fun EspressoKioskScreen(
     var viewMode by remember { mutableStateOf(KioskViewMode.SCANNER) }
     var showBackofficeAuthDialog by remember { mutableStateOf(false) }
     var showCheckoutDialog by remember { mutableStateOf(false) }
+    var showCartSheet by remember { mutableStateOf(false) }
     var quickAddError by remember { mutableStateOf<String?>(null) }
     var discountCodeInput by remember { mutableStateOf("") }
     var appliedDiscountCode by remember { mutableStateOf<String?>(null) }
     var discountInputError by remember { mutableStateOf<String?>(null) }
+
+    BackHandler(enabled = showCartSheet) {
+        showCartSheet = false
+    }
 
     LaunchedEffect(cart.isEmpty()) {
         if (cart.isEmpty()) {
@@ -352,14 +360,18 @@ fun EspressoKioskScreen(
             .fillMaxSize()
             .background(Zinc950)
     ) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            // Main Content Area
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(24.dp)
-            ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // En pantallas angostas (teléfonos) el carrito fijo de 420.dp dejaba
+            // al contenido principal sin ancho. Ahí pasamos a un layout apilado:
+            // contenido arriba + barra de pedido abajo + carrito a pantalla completa.
+            val isCompact = maxWidth < 720.dp
+
+            val mainContent: @Composable (Modifier) -> Unit = { mainModifier ->
+                Column(
+                    modifier = mainModifier
+                        .fillMaxHeight()
+                        .padding(if (isCompact) 16.dp else 24.dp)
+                ) {
                 if (activeStaffSession != null) {
                     Surface(
                         color = Zinc900,
@@ -374,7 +386,10 @@ fun EspressoKioskScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.QrCodeScanner,
                                     contentDescription = null,
@@ -382,20 +397,25 @@ fun EspressoKioskScreen(
                                     modifier = Modifier.size(28.dp)
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = "Modo Carga Rápida Activo",
                                         fontWeight = FontWeight.Medium,
                                         color = KomandaTokens.TextPrimary,
-                                        fontSize = 17.sp
+                                        fontSize = 17.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "Operador: ${activeStaffSession?.operatorEmail} • Escaneá para registrar productos",
                                         color = Zinc400,
-                                        fontSize = 14.sp
+                                        fontSize = 14.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
+                            Spacer(modifier = Modifier.width(12.dp))
                             Button(
                                 onClick = { espressoManager.endStaffSession() },
                                 colors = ButtonDefaults.buttonColors(
@@ -417,7 +437,11 @@ fun EspressoKioskScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
                         Text(
                             text = "Komanda Kiosk",
                             color = Zinc400,
@@ -426,9 +450,13 @@ fun EspressoKioskScreen(
                         )
                         Text(
                             text = "Bienvenidos a ${espressoManager.tenantName.ifBlank { "Komanda Espresso" }}",
-                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 30.sp),
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = if (isCompact) 22.sp else 30.sp
+                            ),
                             fontWeight = FontWeight.Medium,
-                            color = KomandaTokens.TextPrimary
+                            color = KomandaTokens.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -587,9 +615,14 @@ fun EspressoKioskScreen(
                         ) {
                             Text(
                                 text = "Escáner activo",
-                                style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = if (isCompact) 20.sp else 24.sp
+                                ),
                                 fontWeight = FontWeight.Medium,
-                                color = KomandaTokens.TextPrimary
+                                color = KomandaTokens.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Button(
                                 onClick = { viewMode = KioskViewMode.LIST },
@@ -626,7 +659,8 @@ fun EspressoKioskScreen(
                                             Color(0xFF10B981).copy(alpha = 0.6f)
                                         ),
                                         modifier = Modifier
-                                            .width(560.dp)
+                                            .widthIn(max = 560.dp)
+                                            .fillMaxWidth()
                                             .padding(horizontal = 16.dp)
                                     ) {
                                         Column(
@@ -717,9 +751,12 @@ fun EspressoKioskScreen(
                                 text = "Catálogo de Productos",
                                 style = MaterialTheme.typography.headlineLarge.copy(
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 32.sp
+                                    fontSize = if (isCompact) 22.sp else 32.sp
                                 ),
-                                color = KomandaTokens.TextPrimary
+                                color = KomandaTokens.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Button(
                                 onClick = { viewMode = KioskViewMode.SCANNER },
@@ -730,7 +767,12 @@ fun EspressoKioskScreen(
                                     contentColor = KomandaTokens.TextPrimary
                                 )
                             ) {
-                                Text("Volver al escáner", color = KomandaTokens.TextPrimary, fontWeight = FontWeight.Medium, fontSize = 16.sp)
+                                Text(
+                                    text = if (isCompact) "Escáner" else "Volver al escáner",
+                                    color = KomandaTokens.TextPrimary,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 16.sp
+                                )
                             }
                         }
 
@@ -855,21 +897,20 @@ fun EspressoKioskScreen(
                         }
                     }
                 }
+                }
             }
 
-            // Cart Panel (Right Sidebar)
-            Surface(
-                modifier = Modifier
-                    .width(420.dp)
-                    .fillMaxHeight(),
-                color = Zinc900,
-                border = androidx.compose.foundation.BorderStroke(1.dp, KomandaTokens.Border)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp)
+            val cartContent: @Composable (Modifier) -> Unit = { panelModifier ->
+                Surface(
+                    modifier = panelModifier,
+                    color = Zinc900,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, KomandaTokens.Border)
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(if (isCompact) 16.dp else 24.dp)
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -886,9 +927,20 @@ fun EspressoKioskScreen(
                             )
                         }
 
-                        if (cart.isNotEmpty()) {
-                            TextButton(onClick = { espressoManager.clearCart() }) {
-                                Text("Vaciar", color = Color(0xFFF87171), fontSize = 16.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (cart.isNotEmpty()) {
+                                TextButton(onClick = { espressoManager.clearCart() }) {
+                                    Text("Vaciar", color = Color(0xFFF87171), fontSize = 16.sp)
+                                }
+                            }
+                            if (isCompact) {
+                                IconButton(onClick = { showCartSheet = false }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Cerrar pedido",
+                                        tint = KomandaTokens.TextPrimary
+                                    )
+                                }
                             }
                         }
                     }
@@ -1171,7 +1223,10 @@ fun EspressoKioskScreen(
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Button(
-                                onClick = { showCheckoutDialog = true },
+                                onClick = {
+                                    showCartSheet = false
+                                    showCheckoutDialog = true
+                                },
                                 enabled = cart.isNotEmpty(),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1193,6 +1248,90 @@ fun EspressoKioskScreen(
                         }
                     }
                 }
+                }
+            }
+
+            if (isCompact) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    mainContent(Modifier.weight(1f))
+                    if (!showCartSheet) {
+                        CompactCartBar(
+                            itemCount = cart.sumOf { it.quantity },
+                            total = discountPreview?.total?.toDoubleOrNull()
+                                ?: espressoManager.totalAmount,
+                            onOpenCart = { showCartSheet = true }
+                        )
+                    }
+                }
+
+                if (showCartSheet) {
+                    cartContent(Modifier.fillMaxSize())
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    mainContent(Modifier.weight(1f))
+                    cartContent(
+                        Modifier
+                            .width(420.dp)
+                            .fillMaxHeight()
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactCartBar(
+    itemCount: Int,
+    total: Double,
+    onOpenCart: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = Zinc900,
+        border = androidx.compose.foundation.BorderStroke(1.dp, KomandaTokens.Border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = when (itemCount) {
+                        0 -> "Pedido vacío"
+                        1 -> "1 producto"
+                        else -> "$itemCount productos"
+                    },
+                    color = Zinc400,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "$${String.format(java.util.Locale.US, "%.2f", total)}",
+                    color = KomandaTokens.AccentTertiary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Button(
+                onClick = onOpenCart,
+                modifier = Modifier.height(52.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = KomandaTokens.AccentTertiary,
+                    contentColor = KomandaTokens.AccentPrimary
+                ),
+                shape = CircleShape
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ShoppingCart,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Ver pedido", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
             }
         }
     }

@@ -50,7 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +95,9 @@ fun BackofficeScreen(
     val isEmployee = role == "employee"
     val isOwner = role == "owner"
     val isPrivileged = role == "admin" || role == "owner"
+    // En pantallas angostas ocultamos los accesorios del top bar para que el
+    // título nunca empuje los controles fuera de la pantalla.
+    val isCompact = LocalConfiguration.current.screenWidthDp < 720
 
     BackHandler {
         onBackToKiosk()
@@ -142,31 +147,38 @@ fun BackofficeScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = "Panel de Backoffice",
-                                fontSize = 20.sp,
+                                fontSize = if (isCompact) 17.sp else 20.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isPrivileged) KomandaTokens.AccentTertiary.copy(alpha = 0.2f) else Zinc800,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (isPrivileged) KomandaTokens.AccentTertiary else Zinc700
-                                )
-                            ) {
-                                val roleLabel = when (role) {
-                                    "owner" -> "Propietario"
-                                    "admin" -> "Administrador"
-                                    else -> "Empleado"
+                            if (!isCompact) {
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isPrivileged) KomandaTokens.AccentTertiary.copy(alpha = 0.2f) else Zinc800,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isPrivileged) KomandaTokens.AccentTertiary else Zinc700
+                                    )
+                                ) {
+                                    val roleLabel = when (role) {
+                                        "owner" -> "Propietario"
+                                        "admin" -> "Administrador"
+                                        else -> "Empleado"
+                                    }
+                                    Text(
+                                        text = "${activeStaffSession?.operatorEmail ?: "Personal"} • $roleLabel",
+                                        color = if (isPrivileged) KomandaTokens.AccentTertiary else Zinc300,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
                                 }
-                                Text(
-                                    text = "${activeStaffSession?.operatorEmail ?: "Personal"} • $roleLabel",
-                                    color = if (isPrivileged) KomandaTokens.AccentTertiary else Zinc300,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
                             }
                         }
                         Text(
@@ -186,16 +198,18 @@ fun BackofficeScreen(
                     }
                 },
                 actions = {
-                    Button(
-                        onClick = onBackToKiosk,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = KomandaTokens.SurfacePill,
-                            contentColor = KomandaTokens.TextPrimary
-                        ),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, KomandaTokens.Border),
-                        shape = CircleShape
-                    ) {
-                        Text("Volver al Kiosk", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                    if (!isCompact) {
+                        Button(
+                            onClick = onBackToKiosk,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KomandaTokens.SurfacePill,
+                                contentColor = KomandaTokens.TextPrimary
+                            ),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, KomandaTokens.Border),
+                            shape = CircleShape
+                        ) {
+                            Text("Volver al Kiosk", fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Zinc950)
@@ -327,7 +341,10 @@ private fun BackofficeCashView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Surface(
                                 shape = CircleShape,
                                 color = Emerald600,
