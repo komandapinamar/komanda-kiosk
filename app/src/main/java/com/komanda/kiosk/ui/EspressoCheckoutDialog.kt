@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,7 +62,7 @@ fun EspressoCheckoutDialog(
             ) {
                 Text(
                     text = "Elegí tu medio de pago",
-                    style = MaterialTheme.typography.headlineMedium,
+                    style = MaterialTheme.typography.headlineLarge,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -69,12 +71,13 @@ fun EspressoCheckoutDialog(
 
                 Text(
                     text = "Total a pagar: $${String.format(java.util.Locale.US, "%.2f", totalAmount)} ARS",
-                    fontSize = 24.sp,
+                    fontSize = 30.sp,
+                    lineHeight = 36.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = KomandaTokens.AccentTertiary
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(32.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     // Option 1: Efectivo
@@ -87,21 +90,30 @@ fun EspressoCheckoutDialog(
                             .clickable { onSelectPaymentMethod("cash") }
                     ) {
                         Row(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier
+                                .heightIn(min = 144.dp)
+                                .padding(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("[Efectivo]", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = KomandaTokens.AccentTertiary)
+                            Text(
+                                text = "💵",
+                                modifier = Modifier.clearAndSetSemantics {},
+                                style = MaterialTheme.typography.headlineLarge
+                            )
                             Spacer(modifier = Modifier.padding(8.dp))
                             Column {
                                 Text(
                                     text = "Efectivo",
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 24.sp,
+                                    fontSize = 30.sp,
+                                    lineHeight = 36.sp,
                                     color = KomandaTokens.TextPrimary
                                 )
                                 Text(
                                     text = "Se imprimirá un ticket para abonar en mostrador",
                                     style = MaterialTheme.typography.bodyLarge,
+                                    fontSize = 20.sp,
+                                    lineHeight = 28.sp,
                                     color = KomandaTokens.TextSecondary
                                 )
                             }
@@ -118,21 +130,30 @@ fun EspressoCheckoutDialog(
                             .clickable { onSelectPaymentMethod("qr") }
                     ) {
                         Row(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier
+                                .heightIn(min = 144.dp)
+                                .padding(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("[QR]", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = KomandaTokens.AccentTertiary)
+                            Text(
+                                text = "📱",
+                                modifier = Modifier.clearAndSetSemantics {},
+                                style = MaterialTheme.typography.headlineLarge
+                            )
                             Spacer(modifier = Modifier.padding(8.dp))
                             Column {
                                 Text(
                                     text = "QR Mercado Pago",
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 24.sp,
+                                    fontSize = 30.sp,
+                                    lineHeight = 36.sp,
                                     color = KomandaTokens.TextPrimary
                                 )
                                 Text(
                                     text = "Escanear desde la app de MP o billeteras interoperable (saldo y tarjetas)",
                                     style = MaterialTheme.typography.bodyLarge,
+                                    fontSize = 20.sp,
+                                    lineHeight = 28.sp,
                                     color = KomandaTokens.TextSecondary
                                 )
                             }
@@ -146,7 +167,7 @@ fun EspressoCheckoutDialog(
                     onClick = onDismiss,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
-                    Text("Volver al pedido", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Volver al pedido", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
