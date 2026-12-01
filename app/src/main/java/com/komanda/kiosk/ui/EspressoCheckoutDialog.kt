@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -24,10 +27,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.komanda.kiosk.ui.theme.KomandaTokens
-import com.komanda.kiosk.ui.theme.Zinc800
 import com.komanda.kiosk.ui.theme.Zinc900
-import com.komanda.kiosk.ui.theme.Zinc950
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,22 +38,29 @@ fun EspressoCheckoutDialog(
     onSelectPaymentMethod: (method: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    BasicAlertDialog(onDismissRequest = onDismiss) {
+    BasicAlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .padding(16.dp)
+            .widthIn(max = 640.dp)
+            .fillMaxWidth(),
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = Zinc900,
             border = androidx.compose.foundation.BorderStroke(1.25.dp, KomandaTokens.PrismRingBrush),
-            tonalElevation = 6.dp,
-            modifier = Modifier.fillMaxWidth()
+            tonalElevation = 6.dp
         ) {
             Column(
                 modifier = Modifier
-                    .padding(28.dp)
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(32.dp)
             ) {
                 Text(
                     text = "Elegí tu medio de pago",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -60,14 +69,14 @@ fun EspressoCheckoutDialog(
 
                 Text(
                     text = "Total a pagar: $${String.format(java.util.Locale.US, "%.2f", totalAmount)} ARS",
-                    fontSize = 20.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = KomandaTokens.AccentTertiary
                 )
 
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     // Option 1: Efectivo
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -78,7 +87,7 @@ fun EspressoCheckoutDialog(
                             .clickable { onSelectPaymentMethod("cash") }
                     ) {
                         Row(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("[Efectivo]", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = KomandaTokens.AccentTertiary)
@@ -87,12 +96,12 @@ fun EspressoCheckoutDialog(
                                 Text(
                                     text = "Efectivo",
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 17.sp,
+                                    fontSize = 24.sp,
                                     color = KomandaTokens.TextPrimary
                                 )
                                 Text(
                                     text = "Se imprimirá un ticket para abonar en mostrador",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = KomandaTokens.TextSecondary
                                 )
                             }
@@ -109,7 +118,7 @@ fun EspressoCheckoutDialog(
                             .clickable { onSelectPaymentMethod("qr") }
                     ) {
                         Row(
-                            modifier = Modifier.padding(18.dp),
+                            modifier = Modifier.padding(24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text("[QR]", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = KomandaTokens.AccentTertiary)
@@ -118,12 +127,12 @@ fun EspressoCheckoutDialog(
                                 Text(
                                     text = "QR Mercado Pago",
                                     fontWeight = FontWeight.Medium,
-                                    fontSize = 17.sp,
+                                    fontSize = 24.sp,
                                     color = KomandaTokens.TextPrimary
                                 )
                                 Text(
                                     text = "Escanear desde la app de MP o billeteras interoperable (saldo y tarjetas)",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = KomandaTokens.TextSecondary
                                 )
                             }
