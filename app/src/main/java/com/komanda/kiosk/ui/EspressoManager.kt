@@ -190,6 +190,11 @@ class EspressoManager(
     val pendingLookup: StateFlow<Pair<String, BarcodeSuggestionDto?>?> = _pendingLookup.asStateFlow()
 
     private val _activeQrSession = MutableStateFlow<KioskPaymentSessionResponse?>(null)
+    private var qrAttempt: CheckoutAttempt? = null
+    private var startingQr = false
+    private var cancellingQr = false
+    private val _qrNotice = MutableStateFlow<String?>(null)
+    val qrNotice = _qrNotice.asStateFlow()
     val activeQrSession: StateFlow<KioskPaymentSessionResponse?> = _activeQrSession.asStateFlow()
 
     private val _approvedPayment = MutableStateFlow<KioskPaymentStatusResponse?>(null)
@@ -1165,15 +1170,20 @@ class EspressoManager(
         customerName: String = "Cliente Autoservicio",
         discountCode: String? = null
     ): KioskPaymentSessionResponse? {
-        if (_cart.value.isEmpty()) return null
+        if (_cart.value.isEmpty() || startingQr || _activeQrSession.value != null) return null
+        startingQr = true
         _isLoading.value = true
         val itemsList = _cart.value.map { line ->
             val key = if (line.isWeighted) "${line.item.id}@${line.calculatedSubtotalFormatted}" else line.item.id
             key to line.quantity
         }
-        val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, "qr", customerName)
+        val coupon = discountCode?.trim()?.takeIf { it.isNotEmpty() }
+        val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, coupon?.let { "qr:$it" } ?: "qr", customerName)
         val attempt = attemptStore?.getOrStartAttempt(tenantId, cartHash)
-        val idempotencyKey = attempt?.idempotencyKey ?: UUID.randomUUID().toString()
+            ?: qrAttempt?.takeIf { it.cartHash == cartHash }
+            ?: CheckoutAttempt(UUID.randomUUID().toString(), cartHash, AttemptStatus.PENDING)
+        qrAttempt = attempt
+        _qrNotice.value = null
 
         try {
             val request = KioskPaymentSessionRequest(
@@ -1188,36 +1198,64 @@ class EspressoManager(
                 discountCode = discountCode?.trim()?.ifBlank { null }
             )
 
-            val res = api.createKioskPaymentSession(tenantId, idempotencyKey, request)
-            if (res.isSuccessful && res.body() != null) {
-                val session = res.body()!!
-                _activeQrSession.value = session
-                return session
-            } else {
-                val detail = extractProblemDetail(res)
-                _statusMessage.value = when {
-                    detail != null -> detail
-                    res.code() == 422 -> "Mercado Pago no está configurado en este local."
-                    else -> "Error al iniciar sesión de pago con QR."
+            val session = attempt.qrSession ?: run {
+                val res = api.createKioskPaymentSession(tenantId, attempt.idempotencyKey, request)
+                val created = res.body()
+                if (!res.isSuccessful || created == null) {
+                    _statusMessage.value = extractProblemDetail(res) ?: if (res.code() == 422)
+                        "Mercado Pago no está configurado en este local." else "Error al iniciar sesión de pago con QR."
+                    return null
                 }
+                attemptStore?.rememberQrSession(tenantId, attempt, created)
+                qrAttempt = attempt.copy(qrSession = created)
+                created
             }
+            val status = pollPaymentStatus(session.paymentAttemptId)
+            if (status == null) {
+                _statusMessage.value = "No pudimos verificar el pago. Volvé a intentar para consultar el mismo QR."
+                return null
+            }
+            if (handleQrStatus(session.paymentAttemptId, status)) return null
+            if (status.status != "pending") {
+                _statusMessage.value = "Estado de pago desconocido. Volvé a consultar el intento."
+                return null
+            }
+            val remaining = status.secondsRemaining ?: runCatching {
+                val expiresAt = java.time.Instant.parse(session.expiresAt).toEpochMilli()
+                ((expiresAt - System.currentTimeMillis() + 999) / 1000).toInt()
+            }.getOrDefault(0)
+            val pending = session.copy(timeoutSeconds = remaining.coerceIn(0, session.timeoutSeconds.coerceAtLeast(0)))
+            _activeQrSession.value = pending
+            return pending
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Start QR payment failed", e)
             _statusMessage.value = "Error de red al conectar con Mercado Pago."
         } finally {
+            startingQr = false
             _isLoading.value = false
         }
         return null
     }
 
     suspend fun cancelQrPayment(attemptId: String) {
-        _activeQrSession.value = null
+        if (_activeQrSession.value?.paymentAttemptId != attemptId || cancellingQr) return
+        cancellingQr = true
         try {
-            val idempotencyKey = UUID.randomUUID().toString()
-            api.cancelKioskPaymentAttempt(tenantId, attemptId, idempotencyKey)
-            _statusMessage.value = "Pago cancelado. Podés continuar con tu compra."
+            val response = api.cancelKioskPaymentAttempt(tenantId, attemptId, UUID.randomUUID().toString())
+            // The cancel endpoint can also acknowledge an attempt that was already approved.
+            val status = pollPaymentStatus(attemptId)
+            if (qrAttempt?.qrSession?.paymentAttemptId != attemptId) return
+            if (status != null && handleQrStatus(attemptId, status)) return
+            _qrNotice.value = if (response.isSuccessful) "Verificando la cancelación del pago…"
+                else "No se confirmó la cancelación. Volvé a intentar."
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(tag, "Cancel QR payment failed", e)
+            _qrNotice.value = "No se confirmó la cancelación. Seguimos consultando el mismo pago."
+        } finally {
+            cancellingQr = false
         }
     }
 
@@ -1227,13 +1265,35 @@ class EspressoManager(
             if (res.isSuccessful && res.body() != null) {
                 return res.body()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Polling payment status failed", e)
         }
         return null
     }
 
-    fun onPaymentApproved(statusResponse: KioskPaymentStatusResponse) {
+    fun handleQrStatus(attemptId: String, status: KioskPaymentStatusResponse): Boolean {
+        val attempt = qrAttempt ?: return true
+        if (attempt.qrSession?.paymentAttemptId != attemptId) return true
+        val message = when (status.status) {
+            "approved" -> null
+            "expired" -> "El QR venció. Podés volver a pagar con QR desde el carrito."
+            "cancelled" -> "Pago cancelado. Podés volver a pagar con QR desde el carrito."
+            "failed" -> if (status.reason == "cancelled_by_kiosk_timeout_or_user")
+                "Pago cancelado. Podés volver a pagar con QR desde el carrito."
+                else "El pago no se completó. Podés volver a pagar con QR desde el carrito."
+            else -> return false
+        }
+        attemptStore?.finishQrAttempt(tenantId, attempt.idempotencyKey)
+        qrAttempt = null
+        _activeQrSession.value = null
+        _qrNotice.value = null
+        if (message == null) onPaymentApproved(status) else _statusMessage.value = message
+        return true
+    }
+
+    private fun onPaymentApproved(statusResponse: KioskPaymentStatusResponse) {
         val itemsSnapshot = _cart.value.map { line ->
             TicketItem(
                 id = line.item.id,
@@ -1279,7 +1339,4 @@ class EspressoManager(
         _approvedPayment.value = null
     }
 
-    fun dismissQrPayment() {
-        _activeQrSession.value = null
-    }
 }

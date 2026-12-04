@@ -104,6 +104,7 @@ fun EspressoKioskScreen(
     val pendingLookup by espressoManager.pendingLookup.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
     val activeQrSession by espressoManager.activeQrSession.collectAsStateWithLifecycle()
+    val qrNotice by espressoManager.qrNotice.collectAsStateWithLifecycle()
     val approvedPayment by espressoManager.approvedPayment.collectAsStateWithLifecycle()
     val activeStaffSession by espressoManager.activeStaffSession.collectAsStateWithLifecycle()
     val lastScannedProduct by espressoManager.lastScannedProduct.collectAsStateWithLifecycle()
@@ -190,21 +191,12 @@ fun EspressoKioskScreen(
             onPollStatus = { attemptId ->
                 espressoManager.pollPaymentStatus(attemptId)
             },
-            onApproved = { statusResponse ->
-                espressoManager.onPaymentApproved(statusResponse)
-            },
+            notice = qrNotice,
+            onStatus = espressoManager::handleQrStatus,
             onCancel = { attemptId ->
                 coroutineScope.launch {
                     espressoManager.cancelQrPayment(attemptId)
                 }
-            },
-            onTimeout = { attemptId ->
-                coroutineScope.launch {
-                    espressoManager.cancelQrPayment(attemptId)
-                }
-            },
-            onDismiss = {
-                espressoManager.dismissQrPayment()
             }
         )
     }
