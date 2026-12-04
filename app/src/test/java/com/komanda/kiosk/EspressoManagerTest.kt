@@ -33,6 +33,7 @@ import com.komanda.kiosk.ui.AnalyticsRangePreset
 import com.komanda.kiosk.ui.BulkProductRow
 import com.komanda.kiosk.ui.EspressoManager
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -42,6 +43,7 @@ import org.junit.Test
 import retrofit2.Response
 
 open class FakeEspressoApi : KomandaApi {
+    val paymentSessionKeys = mutableListOf<String>()
     var lastDirectOrderRequest: CreateDirectOrderRequest? = null
     var lastCatalogItemRequest: CreateCatalogItemRequest? = null
     var lastCatalogItemPatch: UpdateCatalogItemRequest? = null
@@ -311,6 +313,7 @@ open class FakeEspressoApi : KomandaApi {
         body: KioskPaymentSessionRequest
     ): Response<KioskPaymentSessionResponse> {
         lastPaymentSessionRequest = body
+        paymentSessionKeys.add(idempotencyKey)
         return Response.success(
             KioskPaymentSessionResponse(
                 paymentAttemptId = "att-123",
@@ -354,6 +357,46 @@ open class FakeEspressoApi : KomandaApi {
 }
 
 class EspressoManagerTest {
+    @Test
+    fun expiredReplayNeverDisplaysOldQrAndNextCheckoutStartsFresh() = runTest {
+        val api = FakeEspressoApi()
+        val manager = EspressoManager("tenant", "Local", api)
+        manager.loadCatalog()
+        manager.onBarcodeScanned("7790895000997")
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "expired")
+        assertNull(manager.startQrPayment())
+        assertNull(manager.activeQrSession.value)
+        assertTrue(manager.statusMessage.value.orEmpty().contains("venció"))
+        assertEquals(1, manager.cart.value.size)
+        assertNull(api.lastCancelledAttemptId)
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "pending", secondsRemaining = 38)
+        assertEquals(38, manager.startQrPayment()?.timeoutSeconds)
+        assertEquals(2, api.paymentSessionKeys.distinct().size)
+    }
+
+    @Test
+    fun uncertainStatusRetriesExistingQrWithoutCreatingAnotherPayment() = runTest {
+        var offline = true
+        val api = object : FakeEspressoApi() {
+            override suspend fun getKioskPaymentStatus(tenantId: String, attemptId: String): Response<KioskPaymentStatusResponse> {
+                if (offline) return Response.error(503, "".toResponseBody())
+                return super.getKioskPaymentStatus(tenantId, attemptId)
+            }
+        }
+        val manager = EspressoManager("tenant", "Local", api)
+        manager.loadCatalog()
+        manager.onBarcodeScanned("7790895000997")
+        assertNull(manager.startQrPayment())
+        offline = false
+        assertNotNull(manager.startQrPayment())
+        assertEquals(1, api.paymentSessionKeys.size)
+        manager.cancelQrPayment("att-123")
+        assertNotNull(manager.activeQrSession.value) // cancellation is unconfirmed while status is pending
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "approved", orderId = "order-1")
+        manager.cancelQrPayment("att-123")
+        assertEquals("order-1", manager.approvedPayment.value?.orderId)
+        assertTrue(manager.cart.value.isEmpty())
+    }
     @Test
     fun editsPausedProductAndMovesItWithoutChangingItsAvailability() = runTest {
         val api = FakeEspressoApi()
@@ -590,7 +633,7 @@ class EspressoManagerTest {
 
         assertNotNull(session)
         assertEquals("att-123", session?.paymentAttemptId)
-        assertEquals(120, session?.timeoutSeconds)
+        assertEquals(90, session?.timeoutSeconds)
         assertEquals(session, manager.activeQrSession.value)
         assertEquals(1, api.lastPaymentSessionRequest?.items?.size)
         // Cart must remain intact while QR is displaying
@@ -607,6 +650,7 @@ class EspressoManagerTest {
         manager.startQrPayment()
         assertNotNull(manager.activeQrSession.value)
 
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "failed", reason = "cancelled_by_kiosk_timeout_or_user")
         manager.cancelQrPayment("att-123")
 
         assertEquals("att-123", api.lastCancelledAttemptId)
@@ -648,7 +692,7 @@ class EspressoManagerTest {
             paymentId = "mp-99"
         )
 
-        manager.onPaymentApproved(approvedStatus)
+        manager.handleQrStatus("att-123", approvedStatus)
 
         assertEquals(0, manager.cart.value.size)
         assertNull(manager.activeQrSession.value)

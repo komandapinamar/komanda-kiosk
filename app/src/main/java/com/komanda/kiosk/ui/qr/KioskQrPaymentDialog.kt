@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,43 +42,40 @@ import com.komanda.kiosk.ui.theme.Zinc800
 import com.komanda.kiosk.ui.theme.Zinc900
 import com.komanda.kiosk.ui.theme.Zinc950
 import kotlinx.coroutines.delay
+import android.os.SystemClock
+import androidx.compose.ui.window.DialogProperties
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KioskQrPaymentDialog(
     session: KioskPaymentSessionResponse,
     onPollStatus: suspend (attemptId: String) -> KioskPaymentStatusResponse?,
-    onApproved: (KioskPaymentStatusResponse) -> Unit,
+    onStatus: (String, KioskPaymentStatusResponse) -> Boolean,
     onCancel: (attemptId: String) -> Unit,
-    onTimeout: (attemptId: String) -> Unit,
-    onDismiss: () -> Unit
+    notice: String?
 ) {
     var secondsRemaining by remember(session.paymentAttemptId) {
         mutableIntStateOf(session.timeoutSeconds)
     }
-
-    LaunchedEffect(session.paymentAttemptId) {
-        while (secondsRemaining > 0) {
-            delay(1000L)
-            secondsRemaining--
-        }
-        onTimeout(session.paymentAttemptId)
+    var deadline by remember(session.paymentAttemptId) {
+        mutableLongStateOf(SystemClock.elapsedRealtime() + session.timeoutSeconds * 1000L)
     }
 
     LaunchedEffect(session.paymentAttemptId) {
-        while (secondsRemaining > 0) {
-            try {
-                val status = onPollStatus(session.paymentAttemptId)
-                if (status != null && status.status == "approved") {
-                    onApproved(status)
-                    return@LaunchedEffect
+        while (true) {
+            secondsRemaining = ((deadline - SystemClock.elapsedRealtime() + 999L) / 1000L).coerceAtLeast(0).toInt()
+            delay(250L)
+        }
+    }
+
+    LaunchedEffect(session.paymentAttemptId) {
+        while (true) {
+            val status = onPollStatus(session.paymentAttemptId)
+            if (status != null) {
+                if (onStatus(session.paymentAttemptId, status)) return@LaunchedEffect
+                status.secondsRemaining?.let {
+                    deadline = SystemClock.elapsedRealtime() + it * 1000L
                 }
-                if (status != null && (status.status == "failed" || status.status == "expired" || status.status == "cancelled")) {
-                    onTimeout(session.paymentAttemptId)
-                    return@LaunchedEffect
-                }
-            } catch (_: Exception) {
-                // Ignore transient network errors, keep polling while timer remains
             }
             delay(1500L)
         }
@@ -85,12 +83,15 @@ fun KioskQrPaymentDialog(
 
     val isUrgent = secondsRemaining <= 30
     val timerColor = if (isUrgent) Color(0xFFEF4444) else KomandaTokens.AccentTertiary
-    val progress = (secondsRemaining.toFloat() / session.timeoutSeconds.toFloat()).coerceIn(0f, 1f)
+    val progress = (secondsRemaining.toFloat() / session.timeoutSeconds.coerceAtLeast(1)).coerceIn(0f, 1f)
     val minutes = secondsRemaining / 60
     val seconds = secondsRemaining % 60
     val formattedTime = String.format(java.util.Locale.US, "%02d:%02d", minutes, seconds)
 
-    BasicAlertDialog(onDismissRequest = onDismiss) {
+    BasicAlertDialog(
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = Zinc900,
@@ -133,7 +134,7 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // QR Code Display
-                QrCodeDisplay(
+                if (secondsRemaining > 0) QrCodeDisplay(
                     content = session.qrData,
                     sizeDp = 360.dp,
                     quietZoneDp = 16.dp
@@ -180,7 +181,8 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = "Apuntá la cámara con Mercado Pago o tu billetera interoperable favorita.",
+                    text = notice ?: if (secondsRemaining == 0) "Verificando el estado del pago…"
+                        else "Apuntá la cámara con Mercado Pago o tu billetera interoperable favorita.",
                     fontSize = 14.sp,
                     color = Color.White.copy(alpha = 0.6f),
                     textAlign = TextAlign.Center,

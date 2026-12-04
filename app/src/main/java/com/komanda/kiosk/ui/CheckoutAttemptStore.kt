@@ -2,6 +2,7 @@ package com.komanda.kiosk.ui
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.komanda.kiosk.core.network.KioskPaymentSessionResponse
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.security.MessageDigest
@@ -18,7 +19,8 @@ data class CheckoutAttempt(
     val cartHash: String,
     val status: AttemptStatus,
     val serverOrderId: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val qrSession: KioskPaymentSessionResponse? = null
 )
 
 class CheckoutAttemptStore(
@@ -63,6 +65,15 @@ class CheckoutAttemptStore(
 
     fun clearConfirmedAttempt(tenantId: String) {
         prefs.edit().remove("attempt_$tenantId").apply()
+    }
+
+    fun rememberQrSession(tenantId: String, attempt: CheckoutAttempt, session: KioskPaymentSessionResponse) {
+        saveAttempt(tenantId, attempt.copy(qrSession = session))
+    }
+
+    fun finishQrAttempt(tenantId: String, key: String) {
+        val saved = prefs.getString("attempt_$tenantId", null) ?: return
+        if (adapter.fromJson(saved)?.idempotencyKey == key) clearConfirmedAttempt(tenantId)
     }
 
     private fun saveAttempt(tenantId: String, attempt: CheckoutAttempt) {
