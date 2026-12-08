@@ -799,7 +799,7 @@ class EspressoManagerTest {
     }
 
     @Test
-    fun onBarcodeScanned_afterQuickCreateItem_addsOnlyAfterPublication() = runTest {
+    fun scannedDraft_requiresOwnerConfirmationBeforeItCanBeSold() = runTest {
         val api = FakeEspressoApi()
         val manager = EspressoManager(tenantId = "tenant-1", tenantName = "Kiosco Express", api = api)
         manager.loadCatalog()
@@ -810,29 +810,45 @@ class EspressoManagerTest {
         assertEquals("7798888888888", manager.pendingLookup.value?.first)
         assertEquals(0, manager.cart.value.size)
 
-        // 2. Quick create item with this barcode
+        val category = requireNotNull(manager.createCategory("Golosinas"))
+        val otherDraft = api.items.first().copy(id = "unrelated", barcode = "7797777777777", status = "draft")
+        api.items.add(otherDraft)
+
+        // 2. Quick create prompts for publication but leaves the product in draft.
         val success = manager.quickCreateItem(
             name = "Chicle Menta",
             price = "500",
-            categoryId = "cat-1",
+            categoryId = category.id,
             barcode = "7798888888888",
-            addToCart = false
+            addToCart = false,
+            promptToPublish = true
         )
         assertTrue(success)
         assertNull(manager.pendingLookup.value)
+        assertEquals("Chicle Menta", manager.pendingDraft.value?.name)
+        manager.dismissPendingDraft()
 
-        // 3. Lookup finds the draft, but it can't be sold yet.
+        // 3. Rescanning reopens the prompt without adding it to the cart.
         manager.onBarcodeScanned("7798888888888")
         assertTrue(manager.cart.value.isEmpty())
         assertNull(manager.pendingLookup.value)
         assertNull(manager.lastScannedProduct.value)
-        assertEquals(
-            "«Chicle Menta» no está disponible para la venta. Pedí ayuda al personal.",
-            manager.statusMessage.value
-        )
+        val draft = requireNotNull(manager.pendingDraft.value)
+        assertEquals("Chicle Menta", draft.name)
+        assertNotNull(manager.publishPendingDraft())
+        manager.startStaffSession("employee", "employee", "employee@example.com")
+        assertNotNull(manager.publishPendingDraft())
+        assertEquals("draft", api.items.first { it.id == draft.id }.status)
 
-        // 4. Publish the draft and rescan it.
-        assertEquals(1, manager.publishDrafts().publishedItems)
+        // 4. The owner publishes this product and its category, then it can be scanned.
+        api.mockVerifyStaffRole = "owner"
+        assertTrue(manager.verifyStaffCredentials("owner@example.com", "password"))
+        assertEquals("draft", api.items.first { it.id == draft.id }.status)
+        assertNull(manager.publishPendingDraft())
+        assertNull(manager.pendingDraft.value)
+        assertEquals("active", api.categories.first { it.id == category.id }.status)
+        assertEquals("active", api.items.first { it.id == draft.id }.status)
+        assertEquals("draft", api.items.first { it.id == otherDraft.id }.status)
         manager.onBarcodeScanned("7798888888888")
         assertEquals(1, manager.cart.value.size)
         assertEquals("Chicle Menta", manager.cart.value[0].item.name)

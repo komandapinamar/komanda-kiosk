@@ -102,6 +102,7 @@ fun EspressoKioskScreen(
     val isLoading by espressoManager.isLoading.collectAsStateWithLifecycle()
     val statusMessage by espressoManager.statusMessage.collectAsStateWithLifecycle()
     val pendingLookup by espressoManager.pendingLookup.collectAsStateWithLifecycle()
+    val pendingDraft by espressoManager.pendingDraft.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
     val activeQrSession by espressoManager.activeQrSession.collectAsStateWithLifecycle()
     val qrNotice by espressoManager.qrNotice.collectAsStateWithLifecycle()
@@ -241,7 +242,60 @@ fun EspressoKioskScreen(
         )
     }
 
-    if (pendingLookup != null) {
+    if (pendingDraft != null) {
+        val draft = pendingDraft!!
+        var draftError by remember(draft.id) { mutableStateOf<String?>(null) }
+        if (activeStaffSession?.role == "owner") {
+            AlertDialog(
+                onDismissRequest = { if (!isLoading) espressoManager.dismissPendingDraft() },
+                title = { Text("Publicar borrador") },
+                text = {
+                    Text(
+                        draftError ?: "Publicá «${draft.name}» y su categoría si también está en borrador para habilitar la venta."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isLoading,
+                        onClick = {
+                            draftError = null
+                            coroutineScope.launch { draftError = espressoManager.publishPendingDraft() }
+                        }
+                    ) {
+                        Text(if (isLoading) "Publicando…" else "Publicar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isLoading,
+                        onClick = espressoManager::dismissPendingDraft
+                    ) { Text("Más tarde") }
+                }
+            )
+        } else {
+            EspressoStaffAuthDialog(
+                title = "Autorizar publicación",
+                description = "«${draft.name}» está en borrador. Pedile al propietario del comercio que ingrese para publicarlo.",
+                isLockedOut = espressoManager.isStaffLockedOut,
+                remainingLockoutSeconds = espressoManager.remainingLockoutSeconds,
+                isLoading = isLoading,
+                errorMessage = draftError,
+                onConfirm = { email, password ->
+                    coroutineScope.launch {
+                        draftError = null
+                        val success = espressoManager.verifyStaffCredentials(email, password)
+                        draftError = when {
+                            !success -> espressoManager.statusMessage.value
+                            espressoManager.activeStaffSession.value?.role != "owner" ->
+                                "Solo el propietario del comercio puede publicar borradores."
+                            else -> null
+                        }
+                    }
+                },
+                onDismiss = { if (!isLoading) espressoManager.dismissPendingDraft() }
+            )
+        }
+    } else if (pendingLookup != null) {
         val (barcode, suggestion) = pendingLookup!!
 
         if (activeStaffSession != null) {
@@ -307,7 +361,8 @@ fun EspressoKioskScreen(
                             genericIcon = icon,
                             trackStock = trackStock,
                             stockQuantity = stock,
-                            addToCart = false
+                            addToCart = false,
+                            promptToPublish = true
                         )
                         if (success) {
                             quickAddError = null
