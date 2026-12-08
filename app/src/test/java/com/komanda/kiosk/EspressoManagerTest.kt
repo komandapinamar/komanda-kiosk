@@ -799,7 +799,7 @@ class EspressoManagerTest {
     }
 
     @Test
-    fun onBarcodeScanned_afterQuickCreateItem_recognizesFromLocalMemory() = runTest {
+    fun onBarcodeScanned_afterQuickCreateItem_addsOnlyAfterPublication() = runTest {
         val api = FakeEspressoApi()
         val manager = EspressoManager(tenantId = "tenant-1", tenantName = "Kiosco Express", api = api)
         manager.loadCatalog()
@@ -821,7 +821,18 @@ class EspressoManagerTest {
         assertTrue(success)
         assertNull(manager.pendingLookup.value)
 
-        // 3. Rescan the same barcode: recognized directly from local memory and added to cart
+        // 3. Lookup finds the draft, but it can't be sold yet.
+        manager.onBarcodeScanned("7798888888888")
+        assertTrue(manager.cart.value.isEmpty())
+        assertNull(manager.pendingLookup.value)
+        assertNull(manager.lastScannedProduct.value)
+        assertEquals(
+            "«Chicle Menta» no está disponible para la venta. Pedí ayuda al personal.",
+            manager.statusMessage.value
+        )
+
+        // 4. Publish the draft and rescan it.
+        assertEquals(1, manager.publishDrafts().publishedItems)
         manager.onBarcodeScanned("7798888888888")
         assertEquals(1, manager.cart.value.size)
         assertEquals("Chicle Menta", manager.cart.value[0].item.name)

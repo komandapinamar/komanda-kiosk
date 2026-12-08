@@ -600,6 +600,11 @@ class EspressoManager(
         fromScan: Boolean = false,
         calculatedSubtotal: Double? = null
     ) {
+        if (item.status != "active") {
+            _statusMessage.value = "«${item.name}» no está disponible para la venta. Pedí ayuda al personal."
+            return
+        }
+
         val current = _cart.value.toMutableList()
         val isWeightedLine = item.itemType == "weighted" || calculatedSubtotal != null
         if (isWeightedLine) {
@@ -717,15 +722,11 @@ class EspressoManager(
                     val body = res.body()!!
                     val item = body.item
                     if (item != null && item.itemType == "weighted") {
-                        if (item.status == "active") {
-                            addToCart(
-                                item = item,
-                                fromScan = true,
-                                calculatedSubtotal = parsedScale.calculatedSubtotal
-                            )
-                        } else {
-                            _statusMessage.value = "El producto de balanza está en borrador o inactivo."
-                        }
+                        addToCart(
+                            item = item,
+                            fromScan = true,
+                            calculatedSubtotal = parsedScale.calculatedSubtotal
+                        )
                     } else {
                         _pendingLookup.value = Pair(clean, null)
                     }
