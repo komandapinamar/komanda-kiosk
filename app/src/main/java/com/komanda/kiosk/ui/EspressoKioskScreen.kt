@@ -167,7 +167,7 @@ fun EspressoKioskScreen(
 
     if (showCheckoutDialog) {
         EspressoCheckoutDialog(
-            totalAmount = espressoManager.totalAmount,
+            totalAmount = discountPreview?.total?.toDoubleOrNull() ?: espressoManager.totalAmount,
             onSelectPaymentMethod = { method ->
                 showCheckoutDialog = false
                 coroutineScope.launch {
