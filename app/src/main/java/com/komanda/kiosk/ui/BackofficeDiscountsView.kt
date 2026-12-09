@@ -36,6 +36,7 @@ fun BackofficeDiscountsView(manager: EspressoManager) {
         }
     }
     LaunchedEffect(offset, refresh) {
+        manager.loadCatalog()
         page = null
         try { page = manager.listDiscounts(offset) }
         catch (e: CancellationException) { throw e }

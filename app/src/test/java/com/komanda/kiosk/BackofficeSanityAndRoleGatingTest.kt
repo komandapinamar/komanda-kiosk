@@ -61,6 +61,7 @@ class BackofficeSanityAndRoleGatingTest {
         // Tabs
         assertTrue("BackofficeScreen must declare CAJA tab", content.contains("BackofficeTab.CAJA"))
         assertTrue("BackofficeScreen must declare PRODUCTOS tab", content.contains("BackofficeTab.PRODUCTOS"))
+        assertTrue("BackofficeScreen must declare DESCUENTOS tab", content.contains("BackofficeTab.DESCUENTOS"))
         assertTrue("BackofficeScreen must declare Control de Caja tab label", content.contains("Control de Caja"))
         assertTrue("BackofficeScreen must declare Productos tab label", content.contains("Productos"))
         assertFalse(
@@ -91,6 +92,10 @@ class BackofficeSanityAndRoleGatingTest {
         assertTrue(
             "BackofficeScreen must integrate owner-only product bulk load",
             content.contains("BackofficeProductsView(")
+        )
+        assertTrue(
+            "BackofficeScreen must integrate barcode discount administration",
+            content.contains("BackofficeDiscountsView(")
         )
 
         // Exit / Back handler
