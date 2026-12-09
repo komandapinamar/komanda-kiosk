@@ -93,8 +93,7 @@ object EscPosTicketRenderer {
             } else {
                 "${item.quantity} x ${item.name}"
             }
-            writeWrapped(stream, label)
-            writeText(stream, "    ${formatMoney(item.lineTotal, payload.currency)}\n")
+            writeKioskItem(stream, label, formatMoney(item.lineTotal, payload.currency))
         }
 
         writeRule(stream)
@@ -136,8 +135,7 @@ object EscPosTicketRenderer {
             } else {
                 "${item.quantity} x ${item.name}"
             }
-            writeWrapped(stream, label)
-            writeText(stream, "    ${formatMoney(item.lineTotal, payload.currency)}\n")
+            writeKioskItem(stream, label, formatMoney(item.lineTotal, payload.currency))
         }
 
         writeRule(stream)
@@ -477,6 +475,16 @@ object EscPosTicketRenderer {
     private fun writeRule(stream: ByteArrayOutputStream, char: Char = '-') {
         val rule = char.toString().repeat(PRINTER_LINE_WIDTH) + "\n"
         writeText(stream, rule)
+    }
+
+    private fun writeKioskItem(stream: ByteArrayOutputStream, label: String, amount: String) {
+        val gap = PRINTER_LINE_WIDTH - label.length - amount.length
+        if (gap > 0) {
+            writeText(stream, label + " ".repeat(gap) + amount + "\n")
+        } else {
+            writeWrapped(stream, label)
+            writeText(stream, "    $amount\n")
+        }
     }
 
     private fun writeWrapped(stream: ByteArrayOutputStream, text: String, indent: String = "") {

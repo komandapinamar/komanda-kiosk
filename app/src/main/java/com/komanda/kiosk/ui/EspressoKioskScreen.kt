@@ -922,7 +922,7 @@ fun EspressoKioskScreen(
                                                 textAlign = TextAlign.Center
                                             )
                                             Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
+                                            AmountText(
                                                 text = "$${item.price}",
                                                 color = KomandaTokens.AccentTertiary,
                                                 fontWeight = FontWeight.Bold,
@@ -1070,7 +1070,7 @@ fun EspressoKioskScreen(
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
+                                        AmountText(
                                             text = "$${String.format(java.util.Locale.US, "%.2f", line.lineTotal)}",
                                             color = KomandaTokens.AccentTertiary,
                                             fontWeight = FontWeight.Bold,
@@ -1255,7 +1255,7 @@ fun EspressoKioskScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Total a pagar", color = Zinc400, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                                Text(
+                                AmountText(
                                     text = "$${String.format(
                                         java.util.Locale.US,
                                         "%.2f",
@@ -1356,7 +1356,7 @@ private fun CompactCartBar(
                     color = Zinc400,
                     fontSize = 13.sp
                 )
-                Text(
+                AmountText(
                     text = "$${String.format(java.util.Locale.US, "%.2f", total)}",
                     color = KomandaTokens.AccentTertiary,
                     fontSize = 24.sp,

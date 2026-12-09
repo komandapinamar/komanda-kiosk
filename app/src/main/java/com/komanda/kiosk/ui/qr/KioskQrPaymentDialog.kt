@@ -42,6 +42,7 @@ import com.komanda.kiosk.ui.theme.Zinc800
 import com.komanda.kiosk.ui.theme.Zinc900
 import com.komanda.kiosk.ui.theme.Zinc950
 import kotlinx.coroutines.delay
+import com.komanda.kiosk.ui.AmountText
 import android.os.SystemClock
 import androidx.compose.ui.window.DialogProperties
 
@@ -77,7 +78,7 @@ fun KioskQrPaymentDialog(
                     deadline = SystemClock.elapsedRealtime() + it * 1000L
                 }
             }
-            delay(1500L)
+            delay(if (status != null) 750L else 1500L)
         }
     }
 
@@ -124,7 +125,7 @@ fun KioskQrPaymentDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Text(
+                AmountText(
                     text = "Total: $${session.total} ${session.currency}",
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,

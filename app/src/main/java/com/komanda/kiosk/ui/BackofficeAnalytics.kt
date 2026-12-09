@@ -228,8 +228,8 @@ private fun AnalyticsKioskCashPanel(data: DashboardAnalyticsDto) {
         )
         KioskCashCard(
             title = "Cobros en efectivo",
-            value = formatMoney(cashTender?.revenue ?: "0.00"),
-            badge = "${cashTender?.ordersCount ?: 0} pedidos",
+            value = formatMoney(cashTender?.revenue ?: data.financial.cashLedger.depositsAmount),
+            badge = cashTender?.let { "${it.ordersCount} pedidos" } ?: "Ingresos de caja",
             detail = "Recaudado en caja física en el período.",
             modifier = Modifier.weight(1f)
         )
@@ -536,11 +536,17 @@ private fun KpiCard(
         Column(modifier = Modifier.padding(14.dp)) {
             Text(label.uppercase(Locale.US), fontSize = 10.sp, color = Zinc400, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(6.dp))
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = highlight)
+            AmountText(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = highlight)
             Spacer(modifier = Modifier.height(4.dp))
             Text(subtext, fontSize = 10.sp, color = Zinc400, maxLines = 2)
         }
     }
+}
+
+@Composable
+@androidx.compose.ui.tooling.preview.Preview(widthDp = 180, showBackground = true)
+private fun NarrowCashCardPreview() {
+    KioskCashCard("Cobros en efectivo", "$ 12.345.678,90", "Ingresos de caja", "Recaudado en caja física en el período.")
 }
 
 @Composable
@@ -569,7 +575,7 @@ private fun KioskCashCard(
                 }
             }
             Spacer(modifier = Modifier.height(6.dp))
-            Text(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = KomandaTokens.AccentTertiary)
+            AmountText(value, fontSize = 22.sp, fontWeight = FontWeight.Bold, color = KomandaTokens.AccentTertiary)
             Spacer(modifier = Modifier.height(4.dp))
             Text(detail, fontSize = 10.sp, color = Zinc400, maxLines = 3)
         }
@@ -634,7 +640,7 @@ private fun LedgerRow(label: String, value: String, color: Color, bold: Boolean 
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(label, fontSize = 11.sp, color = Zinc400)
-        Text(value, fontSize = 11.sp, color = color, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold)
+        AmountText(value, fontSize = 11.sp, color = color, fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold)
     }
 }
 
@@ -708,7 +714,7 @@ private fun SmallMetric(label: String, value: String, modifier: Modifier = Modif
         Column(modifier = Modifier.padding(10.dp)) {
             Text(label.uppercase(Locale.US), fontSize = 9.sp, color = Zinc400, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
-            Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            AmountText(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
         }
     }
 }

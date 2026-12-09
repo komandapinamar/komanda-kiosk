@@ -69,10 +69,9 @@ fun EspressoCheckoutDialog(
 
                 Spacer(modifier = Modifier.height(4.dp))
 
-                Text(
+                AmountText(
                     text = "Total a pagar: $${String.format(java.util.Locale.US, "%.2f", totalAmount)} ARS",
                     fontSize = 30.sp,
-                    lineHeight = 36.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = KomandaTokens.AccentTertiary
                 )
