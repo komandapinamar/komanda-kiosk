@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="255" viewBox="0 0 680 255" role="img" aria-labelledby="title desc">
+  <title id="title">Analíticas del negocio · Ejemplo</title>
+  <desc id="desc">La tarjeta de efectivo muestra doce millones trescientos cuarenta y cinco mil seiscientos setenta y ocho pesos con noventa centavos en una sola línea.</desc>
+  <rect width="680" height="255" rx="20" fill="#212124"/>
+  <g font-family="DejaVu Sans,sans-serif" fill="#f4f3f1">
+    <text x="26" y="44" font-size="24">Analíticas del negocio</text>
+    <text x="26" y="70" font-size="14" fill="#b4b4b9">Vista ilustrativa · datos de ejemplo</text>
+    <rect x="26" y="90" width="628" height="140" rx="12" fill="#141416" stroke="#464649"/>
+    <text x="46" y="121" fill="#b4b4b9" font-size="13">COBROS EN EFECTIVO</text>
+    <rect x="488" y="103" width="144" height="25" rx="12" fill="#333337"/>
+    <text x="560" y="120" text-anchor="middle" font-size="12">Ingresos de caja</text>
+    <text x="46" y="171" font-size="34" font-weight="bold">$ 12.345.678,90</text>
+    <text x="46" y="204" fill="#b4b4b9" font-size="14">Recaudado en caja física en el período.</text>
+  </g>
+</svg>
