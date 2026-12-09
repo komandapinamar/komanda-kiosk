@@ -132,7 +132,8 @@ data class BarcodeSuggestionDto(
 data class BarcodeLookupResponseDto(
     val source: String, // "tenant", "global", "external", "none"
     val item: CatalogItemDto? = null,
-    val suggestion: BarcodeSuggestionDto? = null
+    val suggestion: BarcodeSuggestionDto? = null,
+    val discountCode: String? = null
 )
 
 @JsonClass(generateAdapter = true)

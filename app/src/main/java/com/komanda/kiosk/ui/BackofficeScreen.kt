@@ -68,17 +68,23 @@ import kotlinx.coroutines.launch
 
 enum class BackofficeTab {
     CAJA,
-    PRODUCTOS
+    PRODUCTOS,
+    DESCUENTOS
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BackofficeScreen(
     espressoManager: EspressoManager,
+    onDiscountScreenChanged: (Boolean) -> Unit = {},
     onBackToKiosk: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf(BackofficeTab.CAJA) }
+    androidx.compose.runtime.DisposableEffect(selectedTab) {
+        onDiscountScreenChanged(selectedTab == BackofficeTab.DESCUENTOS)
+        onDispose { onDiscountScreenChanged(false) }
+    }
     val activeStaffSession by espressoManager.activeStaffSession.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
     val isLoading by espressoManager.isLoading.collectAsStateWithLifecycle()
@@ -250,6 +256,8 @@ fun BackofficeScreen(
                     selectedContentColor = KomandaTokens.AccentTertiary,
                     unselectedContentColor = Zinc400
                 )
+                Tab(selected = selectedTab == BackofficeTab.DESCUENTOS, enabled = isPrivileged,
+                    onClick = { selectedTab = BackofficeTab.DESCUENTOS }, text = { Text("Descuentos") })
             }
 
             if (!statusMessage.isNullOrBlank()) {
@@ -299,6 +307,7 @@ fun BackofficeScreen(
                         isOwner = isOwner
                     )
                 }
+                BackofficeTab.DESCUENTOS -> if (isPrivileged) BackofficeDiscountsView(espressoManager) else Unit
             }
         }
     }

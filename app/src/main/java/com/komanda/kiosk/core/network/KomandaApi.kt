@@ -10,6 +10,15 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface KomandaApi {
+    @GET("/api/v1/tenants/{tenantId}/discounts")
+    suspend fun listDiscounts(@Path("tenantId") tenantId: String, @Query("offset") offset: Int): Response<DiscountPage>
+
+    @POST("/api/v1/tenants/{tenantId}/discounts")
+    suspend fun createDiscount(@Path("tenantId") tenantId: String, @Body body: NewDiscount): Response<DiscountSummary>
+
+    @retrofit2.http.PATCH("/api/v1/tenants/{tenantId}/discounts/{id}")
+    suspend fun setDiscountEpc(@Path("tenantId") tenantId: String, @Path("id") id: String,
+        @Header("If-Match") version: Int, @Body body: Map<String, String>): Response<DiscountSummary>
 
     @Headers("Content-Type: application/json")
     @POST("/api/v1/auth/mobile/sessions")
@@ -52,7 +61,7 @@ interface KomandaApi {
         @Path("tenantId") tenantId: String
     ): Response<CatalogResponse<CatalogItemDto>>
 
-    @GET("/api/v1/tenants/{tenantId}/catalog/lookup")
+    @GET("/api/v1/tenants/{tenantId}/catalog/lookup?includeDiscount=true")
     suspend fun lookupBarcode(
         @Path("tenantId") tenantId: String,
         @Query("barcode") barcode: String

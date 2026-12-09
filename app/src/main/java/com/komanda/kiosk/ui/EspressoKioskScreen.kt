@@ -119,7 +119,7 @@ fun EspressoKioskScreen(
     var showCartSheet by remember { mutableStateOf(false) }
     var quickAddError by remember { mutableStateOf<String?>(null) }
     var discountCodeInput by remember { mutableStateOf("") }
-    var appliedDiscountCode by remember { mutableStateOf<String?>(null) }
+    val appliedDiscountCode = discountPreview?.code
     var discountInputError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = showCartSheet) {
@@ -128,7 +128,6 @@ fun EspressoKioskScreen(
 
     LaunchedEffect(cart.isEmpty()) {
         if (cart.isEmpty()) {
-            appliedDiscountCode = null
             discountCodeInput = ""
             discountInputError = null
             espressoManager.clearDiscountPreview()
@@ -138,10 +137,7 @@ fun EspressoKioskScreen(
     LaunchedEffect(cart.size, espressoManager.totalAmount) {
         appliedDiscountCode?.let { code ->
             if (cart.isNotEmpty()) {
-                val stillValid = espressoManager.applyDiscountCode(code)
-                if (!stillValid) {
-                    appliedDiscountCode = null
-                }
+                espressoManager.applyDiscountCode(code)
             }
         }
     }
@@ -1164,10 +1160,8 @@ fun EspressoKioskScreen(
                                                 discountInputError = null
                                                 val applied = espressoManager.applyDiscountCode(clean)
                                                 if (applied) {
-                                                    appliedDiscountCode = clean
                                                     discountCodeInput = ""
                                                 } else {
-                                                    appliedDiscountCode = null
                                                     discountInputError = espressoManager.discountError.value
                                                         ?: "No se pudo aplicar el código."
                                                 }
@@ -1223,7 +1217,6 @@ fun EspressoKioskScreen(
                                         }
                                     }
                                     TextButton(onClick = {
-                                        appliedDiscountCode = null
                                         espressoManager.clearDiscountPreview()
                                         discountInputError = null
                                     }) {

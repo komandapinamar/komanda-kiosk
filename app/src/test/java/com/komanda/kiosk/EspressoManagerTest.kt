@@ -2,6 +2,9 @@ package com.komanda.kiosk
 
 import com.komanda.kiosk.core.network.BarcodeLookupResponseDto
 import com.komanda.kiosk.core.network.BarcodeSuggestionDto
+import com.komanda.kiosk.core.network.DiscountPage
+import com.komanda.kiosk.core.network.DiscountSummary
+import com.komanda.kiosk.core.network.NewDiscount
 import com.komanda.kiosk.core.network.CashShiftDto
 import com.komanda.kiosk.core.network.CashShiftResponse
 import com.komanda.kiosk.core.network.CatalogCategoryDto
@@ -43,6 +46,9 @@ import org.junit.Test
 import retrofit2.Response
 
 open class FakeEspressoApi : KomandaApi {
+    override suspend fun listDiscounts(tenantId: String, offset: Int): Response<DiscountPage> = Response.success(DiscountPage(emptyList(), 0))
+    override suspend fun createDiscount(tenantId: String, body: NewDiscount): Response<DiscountSummary> = error("Unexpected createDiscount")
+    override suspend fun setDiscountEpc(tenantId: String, id: String, version: Int, body: Map<String, String>): Response<DiscountSummary> = error("Unexpected setDiscountEpc")
     val paymentSessionKeys = mutableListOf<String>()
     var lastDirectOrderRequest: CreateDirectOrderRequest? = null
     var lastCatalogItemRequest: CreateCatalogItemRequest? = null
@@ -143,6 +149,7 @@ open class FakeEspressoApi : KomandaApi {
         Response.success(CatalogResponse(items))
 
     override suspend fun lookupBarcode(tenantId: String, barcode: String): Response<BarcodeLookupResponseDto> {
+        if (barcode == "001EPC") return Response.success(BarcodeLookupResponseDto("discount", discountCode = "PROMO10"))
         val existing = items.find { it.barcode == barcode }
         if (existing != null) {
             return Response.success(BarcodeLookupResponseDto(source = "tenant", item = existing))
@@ -985,6 +992,25 @@ class EspressoManagerTest {
         assertEquals("PROMO10", api.lastDiscountPreviewRequest?.discountCode)
         assertEquals("3150.00", manager.discountPreview.value?.total)
         assertNull(manager.discountError.value)
+    }
+
+    @Test
+    fun scanDiscountUsesCanonicalCodeWithoutAddingAnItemOrOpeningProductRegistration() = runTest {
+        val api = FakeEspressoApi()
+        val manager = EspressoManager(tenantId = "tenant-1", tenantName = "Kiosco Express", api = api)
+        manager.onBarcodeScanned("001EPC")
+        assertNull(api.lastDiscountPreviewRequest)
+        manager.addToCart(api.items.first())
+        val lines = manager.cart.value
+        manager.onBarcodeScanned("001EPC")
+        assertEquals("PROMO10", manager.discountPreview.value?.code)
+        api.mockDiscountEligible = false
+        api.mockDiscountReason = "DISCOUNT_EXPIRED"
+        manager.onBarcodeScanned("001EPC")
+        assertNull(manager.discountPreview.value)
+        assertEquals("El cupón está vencido.", manager.statusMessage.value)
+        assertEquals(lines, manager.cart.value)
+        assertNull(manager.pendingLookup.value)
     }
 
     @Test

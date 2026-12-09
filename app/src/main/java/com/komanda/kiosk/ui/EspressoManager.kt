@@ -6,6 +6,8 @@ import com.komanda.kiosk.core.model.TicketPayload
 import com.komanda.kiosk.core.model.TicketSummary
 import com.komanda.kiosk.core.network.BarcodeLookupResponseDto
 import com.komanda.kiosk.core.network.BarcodeSuggestionDto
+import com.komanda.kiosk.core.network.DiscountSummary
+import com.komanda.kiosk.core.network.NewDiscount
 import com.komanda.kiosk.core.network.CashShiftDto
 import com.komanda.kiosk.core.network.CatalogCategoryDto
 import com.komanda.kiosk.core.network.CatalogItemDto
@@ -803,7 +805,13 @@ class EspressoManager(
             val res = api.lookupBarcode(tenantId, clean)
             if (res.isSuccessful && res.body() != null) {
                 val body = res.body()!!
-                if (body.item != null) {
+                if (body.source == "discount" && body.discountCode != null) {
+                    _statusMessage.value = when {
+                        _cart.value.isEmpty() -> "Escaneá un producto antes del descuento."
+                        applyDiscountCode(body.discountCode) -> "Descuento aplicado: ${body.discountCode}"
+                        else -> _discountError.value
+                    }
+                } else if (body.item != null) {
                     addToCart(body.item, fromScan = true)
                 } else if (body.suggestion != null) {
                     _pendingLookup.value = Pair(clean, body.suggestion)
@@ -819,6 +827,24 @@ class EspressoManager(
         } finally {
             _isLoading.value = false
         }
+    }
+
+    private suspend fun <T> discountAdminRequest(call: suspend () -> retrofit2.Response<T>): T {
+        check(isStaffSessionActive() && _activeStaffSession.value?.role in setOf("owner", "admin")) {
+            "Necesitás una sesión de administrador activa."
+        }
+        touchStaffActivity()
+        val response = call()
+        return response.body()?.takeIf { response.isSuccessful }
+            ?: error(extractProblemDetail(response) ?: "No se pudo completar la operación (HTTP ${response.code()}).")
+    }
+
+    suspend fun listDiscounts(offset: Int) = discountAdminRequest { api.listDiscounts(tenantId, offset) }
+
+    suspend fun createDiscount(input: NewDiscount) = discountAdminRequest { api.createDiscount(tenantId, input) }
+
+    suspend fun setDiscountEpc(discount: DiscountSummary, epc: String) = discountAdminRequest {
+        api.setDiscountEpc(tenantId, discount.id, discount.version, mapOf("epc" to epc.trim()))
     }
 
     suspend fun createCategory(name: String): CatalogCategoryDto? {
