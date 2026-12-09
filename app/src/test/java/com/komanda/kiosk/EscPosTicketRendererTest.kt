@@ -141,6 +141,17 @@ class EscPosTicketRendererTest {
     }
 
     @Test
+    fun `short kiosk items and their full prices fit on one printed line`() {
+        listOf(
+            EscPosTicketRenderer.renderEspressoCashTicket(samplePayload),
+            EscPosTicketRenderer.renderKioskQrApprovedTicket(samplePayload)
+        ).forEach { bytes ->
+            val line = String(bytes, Charsets.ISO_8859_1).lineSequence().first { "2 x Pizza Especial" in it }
+            assertTrue(line.endsWith("$9.000"))
+        }
+    }
+
+    @Test
     fun `renderEspressoCashTicket outputs prominent cash payment notice`() {
         val bytes = EscPosTicketRenderer.renderEspressoCashTicket(samplePayload)
         val text = String(bytes, Charsets.ISO_8859_1)

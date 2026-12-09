@@ -6,6 +6,8 @@ import com.komanda.kiosk.core.model.TicketPayload
 import com.komanda.kiosk.core.model.TicketSummary
 import com.komanda.kiosk.core.network.BarcodeLookupResponseDto
 import com.komanda.kiosk.core.network.BarcodeSuggestionDto
+import com.komanda.kiosk.core.network.DiscountSummary
+import com.komanda.kiosk.core.network.NewDiscount
 import com.komanda.kiosk.core.network.CashShiftDto
 import com.komanda.kiosk.core.network.CatalogCategoryDto
 import com.komanda.kiosk.core.network.CatalogItemDto
@@ -189,6 +191,9 @@ class EspressoManager(
     private val _pendingLookup = MutableStateFlow<Pair<String, BarcodeSuggestionDto?>?>(null)
     val pendingLookup: StateFlow<Pair<String, BarcodeSuggestionDto?>?> = _pendingLookup.asStateFlow()
 
+    private val _pendingDraft = MutableStateFlow<CatalogItemDto?>(null)
+    val pendingDraft: StateFlow<CatalogItemDto?> = _pendingDraft.asStateFlow()
+
     private val _activeQrSession = MutableStateFlow<KioskPaymentSessionResponse?>(null)
     private var qrAttempt: CheckoutAttempt? = null
     private var startingQr = false
@@ -318,17 +323,19 @@ class EspressoManager(
         return false
     }
 
-    suspend fun loadCatalog() {
+    suspend fun loadCatalog(): Boolean {
         _isLoading.value = true
         try {
             val catRes = api.listCategories(tenantId)
-            if (catRes.isSuccessful && catRes.body() != null) {
-                _categories.value = catRes.body()!!.data
+            val loadedCategories = catRes.body()
+            if (catRes.isSuccessful && loadedCategories != null) {
+                _categories.value = loadedCategories.data
             }
 
             val itemRes = api.listItems(tenantId)
             if (itemRes.isSuccessful && itemRes.body() != null) {
                 replaceCatalogItems(itemRes.body()!!.data)
+                return catRes.isSuccessful && loadedCategories != null
             } else {
                 _statusMessage.value = "No se pudieron cargar los productos del catálogo."
             }
@@ -338,6 +345,7 @@ class EspressoManager(
         } finally {
             _isLoading.value = false
         }
+        return false
     }
 
     suspend fun loadAnalytics(
@@ -493,9 +501,15 @@ class EspressoManager(
         return BulkCreateResult(createdCount = createdCount, failedRows = failed)
     }
 
-    suspend fun publishDrafts(): PublishDraftsResult {
-        val draftCategories = _categories.value.filter { it.status == "draft" }
-        val draftItems = _items.value.filter { it.status == "draft" }
+    suspend fun publishDrafts(): PublishDraftsResult = publishDraftsFor(null)
+
+    private suspend fun publishDraftsFor(item: CatalogItemDto?): PublishDraftsResult {
+        val draftCategories = _categories.value.filter {
+            it.status == "draft" && (item == null || it.id == item.categoryId)
+        }
+        val draftItems = _items.value.filter {
+            it.status == "draft" && (item == null || it.id == item.id)
+        }
         if (draftCategories.isEmpty() && draftItems.isEmpty()) {
             _statusMessage.value = "No hay borradores pendientes de publicación."
             return PublishDraftsResult(0, 0, emptyList())
@@ -595,11 +609,50 @@ class EspressoManager(
         _pendingLookup.value = null
     }
 
+    fun dismissPendingDraft() {
+        _pendingDraft.value = null
+    }
+
+    suspend fun publishPendingDraft(): String? {
+        val draft = _pendingDraft.value ?: return null
+        if (_isLoading.value) return null
+        if (!isStaffSessionActive() || _activeStaffSession.value?.role != "owner") {
+            return "Ingresá con la cuenta del propietario para publicar el producto."
+        }
+        if (!loadCatalog()) return "No pudimos actualizar el catálogo. Volvé a intentar."
+        if (_pendingDraft.value?.id != draft.id) return null
+        val current = _backofficeItems.value.find { it.id == draft.id }
+            ?: return "El producto ya no está en borrador. Revisalo en el Backoffice."
+        when (current.status) {
+            "draft" -> {
+                val result = publishDraftsFor(current)
+                if (result.publishedItems == 0) {
+                    return "No pudimos publicar el producto. Revisá su categoría o volvé a intentar."
+                }
+            }
+            "active" -> Unit
+            else -> return "El producto ya no está en borrador. Revisalo en el Backoffice."
+        }
+        dismissPendingDraft()
+        _statusMessage.value = "«${current.name}» está publicado y listo para la venta."
+        return null
+    }
+
     fun addToCart(
         item: CatalogItemDto,
         fromScan: Boolean = false,
         calculatedSubtotal: Double? = null
     ) {
+        if (item.status == "draft") {
+            _pendingDraft.value = item
+            _statusMessage.value = null
+            return
+        }
+        if (item.status != "active") {
+            _statusMessage.value = "«${item.name}» no está disponible para la venta. Pedí ayuda al personal."
+            return
+        }
+
         val current = _cart.value.toMutableList()
         val isWeightedLine = item.itemType == "weighted" || calculatedSubtotal != null
         if (isWeightedLine) {
@@ -685,7 +738,7 @@ class EspressoManager(
 
     suspend fun onBarcodeScanned(barcode: String) {
         val clean = barcode.trim()
-        if (clean.isBlank()) return
+        if (clean.isBlank() || _pendingDraft.value != null) return
         touchStaffActivity()
 
         // 0. Check if barcode is an in-store EAN-13 scale label (prefix 20..29)
@@ -717,15 +770,11 @@ class EspressoManager(
                     val body = res.body()!!
                     val item = body.item
                     if (item != null && item.itemType == "weighted") {
-                        if (item.status == "active") {
-                            addToCart(
-                                item = item,
-                                fromScan = true,
-                                calculatedSubtotal = parsedScale.calculatedSubtotal
-                            )
-                        } else {
-                            _statusMessage.value = "El producto de balanza está en borrador o inactivo."
-                        }
+                        addToCart(
+                            item = item,
+                            fromScan = true,
+                            calculatedSubtotal = parsedScale.calculatedSubtotal
+                        )
                     } else {
                         _pendingLookup.value = Pair(clean, null)
                     }
@@ -756,7 +805,13 @@ class EspressoManager(
             val res = api.lookupBarcode(tenantId, clean)
             if (res.isSuccessful && res.body() != null) {
                 val body = res.body()!!
-                if (body.item != null) {
+                if (body.source == "discount" && body.discountCode != null) {
+                    _statusMessage.value = when {
+                        _cart.value.isEmpty() -> "Escaneá un producto antes del descuento."
+                        applyDiscountCode(body.discountCode) -> "Descuento aplicado: ${body.discountCode}"
+                        else -> _discountError.value
+                    }
+                } else if (body.item != null) {
                     addToCart(body.item, fromScan = true)
                 } else if (body.suggestion != null) {
                     _pendingLookup.value = Pair(clean, body.suggestion)
@@ -772,6 +827,24 @@ class EspressoManager(
         } finally {
             _isLoading.value = false
         }
+    }
+
+    private suspend fun <T> discountAdminRequest(call: suspend () -> retrofit2.Response<T>): T {
+        check(isStaffSessionActive() && _activeStaffSession.value?.role in setOf("owner", "admin")) {
+            "Necesitás una sesión de administrador activa."
+        }
+        touchStaffActivity()
+        val response = call()
+        return response.body()?.takeIf { response.isSuccessful }
+            ?: error(extractProblemDetail(response) ?: "No se pudo completar la operación (HTTP ${response.code()}).")
+    }
+
+    suspend fun listDiscounts(offset: Int) = discountAdminRequest { api.listDiscounts(tenantId, offset) }
+
+    suspend fun createDiscount(input: NewDiscount) = discountAdminRequest { api.createDiscount(tenantId, input) }
+
+    suspend fun setDiscountEpc(discount: DiscountSummary, epc: String) = discountAdminRequest {
+        api.setDiscountEpc(tenantId, discount.id, discount.version, mapOf("epc" to epc.trim()))
     }
 
     suspend fun createCategory(name: String): CatalogCategoryDto? {
@@ -869,6 +942,24 @@ class EspressoManager(
         }
     }
 
+    private suspend fun checkoutProblem(response: retrofit2.Response<*>, fallback: String): String? {
+        val detail = extractProblemDetail(response) ?: return fallback
+        if (detail != "Catalog resource is unavailable." &&
+            detail != "Cart catalog resource is unavailable." &&
+            !(detail.startsWith("Product ") && detail.endsWith(" is unavailable."))
+        ) return detail
+
+        if (loadCatalog()) {
+            val cartItemIds = _cart.value.map { it.item.id }.toSet()
+            val draft = _items.value.firstOrNull { it.id in cartItemIds && it.status == "draft" }
+            if (draft != null) {
+                _pendingDraft.value = draft
+                return null
+            }
+        }
+        return "Hay productos del carrito que ya no están disponibles. Revisá el pedido o pedí ayuda al personal."
+    }
+
     companion object {
         private val MONEY_REGEX = Regex("""^\d{1,10}\.\d{2}$""")
 
@@ -901,7 +992,8 @@ class EspressoManager(
         genericIcon: String? = null,
         trackStock: Boolean = false,
         stockQuantity: Int = 0,
-        addToCart: Boolean = !isStaffSessionActive()
+        addToCart: Boolean = !isStaffSessionActive(),
+        promptToPublish: Boolean = false
     ): Boolean {
         _isLoading.value = true
         touchStaffActivity()
@@ -949,8 +1041,13 @@ class EspressoManager(
             if (res.isSuccessful && res.body() != null) {
                 val created = res.body()!!
                 saveCatalogItem(created)
+                if (promptToPublish && created.status == "draft") {
+                    _pendingDraft.value = created
+                    _statusMessage.value = null
+                } else {
+                    _statusMessage.value = "¡Producto \"${created.name}\" guardado como borrador! Publicalo desde Backoffice > Productos."
+                }
                 _pendingLookup.value = null
-                _statusMessage.value = "¡Producto \"${created.name}\" guardado como borrador! Publicalo desde Backoffice > Productos."
                 return true
             } else {
                 _statusMessage.value = "No se pudo crear el producto."
@@ -1090,7 +1187,7 @@ class EspressoManager(
                 return true
             } else {
                 attempt?.let { attemptStore?.markAttemptUnknown(tenantId, it) }
-                _statusMessage.value = extractProblemDetail(res) ?: "Error al procesar el pedido."
+                _statusMessage.value = checkoutProblem(res, "Error al procesar el pedido.")
             }
         } catch (e: Exception) {
             Log.e(tag, "Checkout failed", e)
@@ -1131,7 +1228,7 @@ class EspressoManager(
                 _discountError.value = discountReasonMessage(body.reason)
             } else {
                 _discountPreview.value = null
-                _discountError.value = extractProblemDetail(res) ?: "No se pudo validar el código."
+                _discountError.value = checkoutProblem(res, "No se pudo validar el código.")
             }
         } catch (e: Exception) {
             Log.e(tag, "Failed to preview discount", e)
@@ -1202,8 +1299,9 @@ class EspressoManager(
                 val res = api.createKioskPaymentSession(tenantId, attempt.idempotencyKey, request)
                 val created = res.body()
                 if (!res.isSuccessful || created == null) {
-                    _statusMessage.value = extractProblemDetail(res) ?: if (res.code() == 422)
-                        "Mercado Pago no está configurado en este local." else "Error al iniciar sesión de pago con QR."
+                    val fallback = if (res.code() == 422) "Mercado Pago no está configurado en este local."
+                        else "Error al iniciar sesión de pago con QR."
+                    _statusMessage.value = checkoutProblem(res, fallback)
                     return null
                 }
                 attemptStore?.rememberQrSession(tenantId, attempt, created)

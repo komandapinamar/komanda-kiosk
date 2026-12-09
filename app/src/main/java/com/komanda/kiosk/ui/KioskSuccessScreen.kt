@@ -78,7 +78,7 @@ fun KioskSuccessScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
+            AmountText(
                 text = "$$total ARS",
                 fontSize = 52.sp,
                 fontWeight = FontWeight.ExtraBold,

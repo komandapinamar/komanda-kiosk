@@ -102,6 +102,7 @@ fun EspressoKioskScreen(
     val isLoading by espressoManager.isLoading.collectAsStateWithLifecycle()
     val statusMessage by espressoManager.statusMessage.collectAsStateWithLifecycle()
     val pendingLookup by espressoManager.pendingLookup.collectAsStateWithLifecycle()
+    val pendingDraft by espressoManager.pendingDraft.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
     val activeQrSession by espressoManager.activeQrSession.collectAsStateWithLifecycle()
     val qrNotice by espressoManager.qrNotice.collectAsStateWithLifecycle()
@@ -118,7 +119,7 @@ fun EspressoKioskScreen(
     var showCartSheet by remember { mutableStateOf(false) }
     var quickAddError by remember { mutableStateOf<String?>(null) }
     var discountCodeInput by remember { mutableStateOf("") }
-    var appliedDiscountCode by remember { mutableStateOf<String?>(null) }
+    val appliedDiscountCode = discountPreview?.code
     var discountInputError by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = showCartSheet) {
@@ -127,7 +128,6 @@ fun EspressoKioskScreen(
 
     LaunchedEffect(cart.isEmpty()) {
         if (cart.isEmpty()) {
-            appliedDiscountCode = null
             discountCodeInput = ""
             discountInputError = null
             espressoManager.clearDiscountPreview()
@@ -137,10 +137,7 @@ fun EspressoKioskScreen(
     LaunchedEffect(cart.size, espressoManager.totalAmount) {
         appliedDiscountCode?.let { code ->
             if (cart.isNotEmpty()) {
-                val stillValid = espressoManager.applyDiscountCode(code)
-                if (!stillValid) {
-                    appliedDiscountCode = null
-                }
+                espressoManager.applyDiscountCode(code)
             }
         }
     }
@@ -170,7 +167,7 @@ fun EspressoKioskScreen(
 
     if (showCheckoutDialog) {
         EspressoCheckoutDialog(
-            totalAmount = espressoManager.totalAmount,
+            totalAmount = discountPreview?.total?.toDoubleOrNull() ?: espressoManager.totalAmount,
             onSelectPaymentMethod = { method ->
                 showCheckoutDialog = false
                 coroutineScope.launch {
@@ -241,7 +238,60 @@ fun EspressoKioskScreen(
         )
     }
 
-    if (pendingLookup != null) {
+    if (pendingDraft != null) {
+        val draft = pendingDraft!!
+        var draftError by remember(draft.id) { mutableStateOf<String?>(null) }
+        if (activeStaffSession?.role == "owner") {
+            AlertDialog(
+                onDismissRequest = { if (!isLoading) espressoManager.dismissPendingDraft() },
+                title = { Text("Publicar borrador") },
+                text = {
+                    Text(
+                        draftError ?: "Publicá «${draft.name}» y su categoría si también está en borrador para habilitar la venta."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isLoading,
+                        onClick = {
+                            draftError = null
+                            coroutineScope.launch { draftError = espressoManager.publishPendingDraft() }
+                        }
+                    ) {
+                        Text(if (isLoading) "Publicando…" else "Publicar")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isLoading,
+                        onClick = espressoManager::dismissPendingDraft
+                    ) { Text("Más tarde") }
+                }
+            )
+        } else {
+            EspressoStaffAuthDialog(
+                title = "Autorizar publicación",
+                description = "«${draft.name}» está en borrador. Pedile al propietario del comercio que ingrese para publicarlo.",
+                isLockedOut = espressoManager.isStaffLockedOut,
+                remainingLockoutSeconds = espressoManager.remainingLockoutSeconds,
+                isLoading = isLoading,
+                errorMessage = draftError,
+                onConfirm = { email, password ->
+                    coroutineScope.launch {
+                        draftError = null
+                        val success = espressoManager.verifyStaffCredentials(email, password)
+                        draftError = when {
+                            !success -> espressoManager.statusMessage.value
+                            espressoManager.activeStaffSession.value?.role != "owner" ->
+                                "Solo el propietario del comercio puede publicar borradores."
+                            else -> null
+                        }
+                    }
+                },
+                onDismiss = { if (!isLoading) espressoManager.dismissPendingDraft() }
+            )
+        }
+    } else if (pendingLookup != null) {
         val (barcode, suggestion) = pendingLookup!!
 
         if (activeStaffSession != null) {
@@ -307,7 +357,8 @@ fun EspressoKioskScreen(
                             genericIcon = icon,
                             trackStock = trackStock,
                             stockQuantity = stock,
-                            addToCart = false
+                            addToCart = false,
+                            promptToPublish = true
                         )
                         if (success) {
                             quickAddError = null
@@ -867,7 +918,7 @@ fun EspressoKioskScreen(
                                                 textAlign = TextAlign.Center
                                             )
                                             Spacer(modifier = Modifier.height(8.dp))
-                                            Text(
+                                            AmountText(
                                                 text = "$${item.price}",
                                                 color = KomandaTokens.AccentTertiary,
                                                 fontWeight = FontWeight.Bold,
@@ -1015,7 +1066,7 @@ fun EspressoKioskScreen(
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
+                                        AmountText(
                                             text = "$${String.format(java.util.Locale.US, "%.2f", line.lineTotal)}",
                                             color = KomandaTokens.AccentTertiary,
                                             fontWeight = FontWeight.Bold,
@@ -1109,10 +1160,8 @@ fun EspressoKioskScreen(
                                                 discountInputError = null
                                                 val applied = espressoManager.applyDiscountCode(clean)
                                                 if (applied) {
-                                                    appliedDiscountCode = clean
                                                     discountCodeInput = ""
                                                 } else {
-                                                    appliedDiscountCode = null
                                                     discountInputError = espressoManager.discountError.value
                                                         ?: "No se pudo aplicar el código."
                                                 }
@@ -1168,7 +1217,6 @@ fun EspressoKioskScreen(
                                         }
                                     }
                                     TextButton(onClick = {
-                                        appliedDiscountCode = null
                                         espressoManager.clearDiscountPreview()
                                         discountInputError = null
                                     }) {
@@ -1200,7 +1248,7 @@ fun EspressoKioskScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Total a pagar", color = Zinc400, fontSize = 20.sp, fontWeight = FontWeight.Medium)
-                                Text(
+                                AmountText(
                                     text = "$${String.format(
                                         java.util.Locale.US,
                                         "%.2f",
@@ -1301,7 +1349,7 @@ private fun CompactCartBar(
                     color = Zinc400,
                     fontSize = 13.sp
                 )
-                Text(
+                AmountText(
                     text = "$${String.format(java.util.Locale.US, "%.2f", total)}",
                     color = KomandaTokens.AccentTertiary,
                     fontSize = 24.sp,
