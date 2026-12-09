@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material3.Button
@@ -256,8 +257,15 @@ fun BackofficeScreen(
                     selectedContentColor = KomandaTokens.AccentTertiary,
                     unselectedContentColor = Zinc400
                 )
-                Tab(selected = selectedTab == BackofficeTab.DESCUENTOS, enabled = isPrivileged,
-                    onClick = { selectedTab = BackofficeTab.DESCUENTOS }, text = { Text("Descuentos") })
+                Tab(
+                    selected = selectedTab == BackofficeTab.DESCUENTOS,
+                    enabled = isPrivileged,
+                    onClick = { selectedTab = BackofficeTab.DESCUENTOS },
+                    text = { Text("Descuentos", fontWeight = FontWeight.Bold, fontSize = 14.sp) },
+                    icon = { Icon(Icons.Default.LocalOffer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    selectedContentColor = KomandaTokens.AccentTertiary,
+                    unselectedContentColor = Zinc400
+                )
             }
 
             if (!statusMessage.isNullOrBlank()) {
