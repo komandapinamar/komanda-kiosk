@@ -102,6 +102,7 @@ fun EspressoKioskScreen(
     val isLoading by espressoManager.isLoading.collectAsStateWithLifecycle()
     val statusMessage by espressoManager.statusMessage.collectAsStateWithLifecycle()
     val pendingLookup by espressoManager.pendingLookup.collectAsStateWithLifecycle()
+    val conversionItem by espressoManager.conversionItem.collectAsStateWithLifecycle()
     val pendingDraft by espressoManager.pendingDraft.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
     val activeQrSession by espressoManager.activeQrSession.collectAsStateWithLifecycle()
@@ -314,6 +315,23 @@ fun EspressoKioskScreen(
                             espressoManager.dismissPendingLookup()
                         }) {
                             Text("Entendido", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            } else if (conversionItem != null) {
+                val item = conversionItem!!
+                AlertDialog(
+                    onDismissRequest = { if (!isLoading) espressoManager.dismissPendingLookup() },
+                    title = { Text("¿Actualizar este ítem como pesable?") },
+                    text = { Text(quickAddError ?: "«${item.name}» tiene el código ${item.barcode} y está cargado por unidad.") },
+                    confirmButton = {
+                        TextButton(enabled = !isLoading, onClick = {
+                            coroutineScope.launch { quickAddError = espressoManager.confirmScaleConversion() }
+                        }) { Text("Actualizar") }
+                    },
+                    dismissButton = {
+                        TextButton(enabled = !isLoading, onClick = espressoManager::dismissPendingLookup) {
+                            Text("Cancelar")
                         }
                     }
                 )

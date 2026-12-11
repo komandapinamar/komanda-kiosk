@@ -206,6 +206,7 @@ open class FakeEspressoApi : KomandaApi {
             return Response.error(409, okhttp3.ResponseBody.create(null, "{}"))
         }
         val updated = current.copy(
+            itemType = body.itemType ?: current.itemType,
             name = body.name ?: current.name,
             price = body.price ?: current.price,
             categoryId = body.categoryId ?: current.categoryId,
@@ -364,6 +365,28 @@ open class FakeEspressoApi : KomandaApi {
 }
 
 class EspressoManagerTest {
+    @Test
+    fun scaleLabelOffersConversionOfExistingUnit() = runTest {
+        val api = FakeEspressoApi()
+        val unit = api.items.first().copy(barcode = "99954")
+        api.items[0] = unit
+        val manager = EspressoManager("tenant", "Local", api)
+        manager.onBarcodeScanned("2299954200002")
+        assertEquals(unit.id, manager.conversionItem.value?.id)
+        assertNotNull(manager.confirmScaleConversion())
+        assertNull(api.lastCatalogItemPatch)
+        manager.dismissPendingLookup()
+        assertNull(manager.conversionItem.value)
+        manager.onBarcodeScanned("2299954200002")
+        api.mockVerifyStaffRole = "owner"
+        manager.verifyStaffCredentials("owner@example.com", "password")
+        assertNull(manager.confirmScaleConversion())
+        assertEquals("weighted", api.items.first().itemType)
+        assertEquals(unit.id, manager.cart.value.single().item.id)
+        assertEquals(20000.0, manager.cart.value.single().calculatedSubtotal)
+        assertNull(api.lastCatalogItemRequest)
+    }
+
     @Test
     fun expiredReplayNeverDisplaysOldQrAndNextCheckoutStartsFresh() = runTest {
         val api = FakeEspressoApi()

@@ -191,6 +191,9 @@ class EspressoManager(
     private val _pendingLookup = MutableStateFlow<Pair<String, BarcodeSuggestionDto?>?>(null)
     val pendingLookup: StateFlow<Pair<String, BarcodeSuggestionDto?>?> = _pendingLookup.asStateFlow()
 
+    private val _conversionItem = MutableStateFlow<CatalogItemDto?>(null)
+    val conversionItem = _conversionItem.asStateFlow()
+
     private val _pendingDraft = MutableStateFlow<CatalogItemDto?>(null)
     val pendingDraft: StateFlow<CatalogItemDto?> = _pendingDraft.asStateFlow()
 
@@ -605,7 +608,41 @@ class EspressoManager(
         _statusMessage.value = null
     }
 
+    suspend fun confirmScaleConversion(): String? {
+        val item = _conversionItem.value ?: return null
+        val label = _pendingLookup.value?.first?.let(ScaleBarcodeParser::parse) ?: return null
+        if (!isStaffSessionActive() || _activeStaffSession.value?.role != "owner") {
+            return "Ingresá como propietario para actualizar el producto."
+        }
+        if (_isLoading.value) return null
+        _isLoading.value = true
+        try {
+            val res = api.updateCatalogItem(
+                tenantId, item.id, item.version.toString(),
+                UpdateCatalogItemRequest(itemType = "weighted", barcode = label.pluCode, version = item.version)
+            )
+            val updated = res.body()
+            if (!res.isSuccessful || updated == null) {
+                return when (res.code()) {
+                    409, 412 -> "El producto cambió. Cancelá y volvé a escanear la etiqueta."
+                    else -> "No se pudo actualizar el producto. Volvé a intentarlo."
+                }
+            }
+            saveCatalogItem(updated)
+            dismissPendingLookup()
+            addToCart(updated, fromScan = true, calculatedSubtotal = label.calculatedSubtotal)
+            return null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return "Error de conexión. Volvé a escanear para verificar el cambio."
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
     fun dismissPendingLookup() {
+        _conversionItem.value = null
         _pendingLookup.value = null
     }
 
@@ -738,7 +775,7 @@ class EspressoManager(
 
     suspend fun onBarcodeScanned(barcode: String) {
         val clean = barcode.trim()
-        if (clean.isBlank() || _pendingDraft.value != null) return
+        if (clean.isBlank() || _pendingDraft.value != null || _pendingLookup.value != null) return
         touchStaffActivity()
 
         // 0. Check if barcode is an in-store EAN-13 scale label (prefix 20..29)
@@ -776,14 +813,31 @@ class EspressoManager(
                             calculatedSubtotal = parsedScale.calculatedSubtotal
                         )
                     } else {
+                        // El lookup de balanza solo devuelve pesables. Consultar el catálogo
+                        // antes de ofrecer el alta evita duplicar un código de unidad.
+                        val catalog = api.listItems(tenantId)
+                        val items = catalog.body()?.data
+                        if (!catalog.isSuccessful || items == null) {
+                            _statusMessage.value = "No se pudo verificar el catálogo. Volvé a escanear."
+                            return
+                        }
+                        replaceCatalogItems(items)
+                        val existing = items.find { it.status != "archived" && it.barcode == parsedScale.pluCode }
+                        if (existing?.itemType == "weighted") {
+                            addToCart(existing, fromScan = true, calculatedSubtotal = parsedScale.calculatedSubtotal)
+                            return
+                        }
+                        _conversionItem.value = existing
                         _pendingLookup.value = Pair(clean, null)
                     }
                 } else {
-                    _pendingLookup.value = Pair(clean, null)
+                    _statusMessage.value = "No se pudo verificar la etiqueta. Volvé a escanear."
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(tag, "Scale barcode lookup failed", e)
-                _pendingLookup.value = Pair(clean, null)
+                _statusMessage.value = "No se pudo verificar la etiqueta. Volvé a escanear."
             } finally {
                 _isLoading.value = false
             }
