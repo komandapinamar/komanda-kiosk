@@ -69,7 +69,7 @@ import com.komanda.kiosk.ui.theme.Zinc950
 import java.util.UUID
 import kotlinx.coroutines.launch
 
-private data class EditableProductRow(
+internal data class EditableProductRow(
     val localId: String = UUID.randomUUID().toString(),
     val name: String = "",
     val price: String = "",
@@ -77,7 +77,12 @@ private data class EditableProductRow(
     val barcode: String = "",
     val trackStock: Boolean = false,
     val stockQuantity: String = ""
-)
+) {
+    fun withBarcode(code: String): EditableProductRow {
+        val label = ScaleBarcodeParser.parse(code) ?: return copy(barcode = code)
+        return copy(itemType = "weighted", barcode = label.pluCode, trackStock = false)
+    }
+}
 
 @Composable
 fun BackofficeProductsView(
@@ -485,17 +490,7 @@ fun BackofficeProductsView(
             onBarcodeScanned = { code ->
                 val rowIndex = rows.indexOfFirst { it.localId == scanningRow.localId }
                 if (rowIndex >= 0) {
-                    val trimmedCode = code.trim()
-                    val parsedScale = ScaleBarcodeParser.parse(trimmedCode)
-                    if (parsedScale != null) {
-                        rows[rowIndex] = rows[rowIndex].copy(
-                            itemType = "weighted",
-                            barcode = parsedScale.pluCode,
-                            trackStock = false
-                        )
-                    } else {
-                        rows[rowIndex] = rows[rowIndex].copy(barcode = trimmedCode)
-                    }
+                    rows[rowIndex] = rows[rowIndex].withBarcode(code.trim())
                 }
                 scanningRowId = null
             }
@@ -647,7 +642,7 @@ private fun BulkProductRowEditor(
                 )
                 OutlinedTextField(
                     value = row.barcode,
-                    onValueChange = { onChange(row.copy(barcode = it)) },
+                    onValueChange = { onChange(row.withBarcode(it)) },
                     label = { Text(if (row.itemType == "weighted") "PLU (5 dígitos)" else "Código (opcional)") },
                     singleLine = true,
                     colors = darkFieldColors(),
