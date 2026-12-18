@@ -167,13 +167,16 @@ fun EspressoKioskScreen(
     }
 
     if (showCheckoutDialog) {
+        var aliasEnabled by remember(espressoManager) { mutableStateOf(false) }
+        LaunchedEffect(espressoManager) { aliasEnabled = espressoManager.aliasAvailable() }
         EspressoCheckoutDialog(
+            aliasEnabled = aliasEnabled,
             totalAmount = discountPreview?.total?.toDoubleOrNull() ?: espressoManager.totalAmount,
             onSelectPaymentMethod = { method ->
                 showCheckoutDialog = false
                 coroutineScope.launch {
-                    if (method == "qr") {
-                        espressoManager.startQrPayment(discountCode = appliedDiscountCode)
+                    if (method == "qr" || method == "mp_alias") {
+                        espressoManager.startQrPayment(discountCode = appliedDiscountCode, byAlias = method == "mp_alias")
                     } else {
                         espressoManager.checkout(method, discountCode = appliedDiscountCode)
                     }

@@ -15,11 +15,15 @@ data class KioskPaymentCustomerRequest(
 )
 
 @JsonClass(generateAdapter = true)
+data class AliasAvailability(val aliasEnabled: Boolean = false)
+
+@JsonClass(generateAdapter = true)
 data class KioskPaymentSessionRequest(
     val items: List<KioskPaymentItemRequest>,
     val customer: KioskPaymentCustomerRequest = KioskPaymentCustomerRequest(),
     val notes: String? = null,
-    val discountCode: String? = null
+    val discountCode: String? = null,
+    val paymentMethod: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -49,7 +53,9 @@ data class KioskPaymentSessionResponse(
     val currency: String,
     val qrData: String,
     val expiresAt: String,
-    val timeoutSeconds: Int = 120
+    val timeoutSeconds: Int = 120,
+    val alias: String? = null,
+    val holder: String? = null
 )
 
 @JsonClass(generateAdapter = true)

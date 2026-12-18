@@ -135,6 +135,9 @@ interface KomandaApi {
         @Body body: KioskDiscountPreviewRequest
     ): Response<KioskDiscountPreviewResponse>
 
+    @GET("/api/v1/tenants/{tenantId}/kiosk/payment-sessions")
+    suspend fun aliasAvailability(@Path("tenantId") tenantId: String): Response<AliasAvailability>
+
     @Headers("Content-Type: application/json")
     @POST("/api/v1/tenants/{tenantId}/kiosk/payment-sessions")
     suspend fun createKioskPaymentSession(
