@@ -1317,9 +1317,18 @@ class EspressoManager(
         }
     }
 
+    suspend fun aliasAvailable(): Boolean = try {
+        api.aliasAvailability(tenantId).body()?.aliasEnabled == true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
+
     suspend fun startQrPayment(
         customerName: String = "Cliente Autoservicio",
-        discountCode: String? = null
+        discountCode: String? = null,
+        byAlias: Boolean = false
     ): KioskPaymentSessionResponse? {
         if (_cart.value.isEmpty() || startingQr || _activeQrSession.value != null) return null
         startingQr = true
@@ -1329,7 +1338,8 @@ class EspressoManager(
             key to line.quantity
         }
         val coupon = discountCode?.trim()?.takeIf { it.isNotEmpty() }
-        val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, coupon?.let { "qr:$it" } ?: "qr", customerName)
+        val method = if (byAlias) "mp_alias" else "qr"
+        val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, coupon?.let { "$method:$it" } ?: method, customerName)
         val attempt = attemptStore?.getOrStartAttempt(tenantId, cartHash)
             ?: qrAttempt?.takeIf { it.cartHash == cartHash }
             ?: CheckoutAttempt(UUID.randomUUID().toString(), cartHash, AttemptStatus.PENDING)
@@ -1346,6 +1356,7 @@ class EspressoManager(
                     )
                 },
                 customer = KioskPaymentCustomerRequest(name = customerName),
+                paymentMethod = if (byAlias) method else null,
                 discountCode = discountCode?.trim()?.ifBlank { null }
             )
 
@@ -1364,7 +1375,7 @@ class EspressoManager(
             }
             val status = pollPaymentStatus(session.paymentAttemptId)
             if (status == null) {
-                _statusMessage.value = "No pudimos verificar el pago. Volvé a intentar para consultar el mismo QR."
+                _statusMessage.value = "No pudimos verificar el pago. Volvé a consultar el mismo intento sin pagar de nuevo."
                 return null
             }
             if (handleQrStatus(session.paymentAttemptId, status)) return null
@@ -1430,9 +1441,12 @@ class EspressoManager(
         if (attempt.qrSession?.paymentAttemptId != attemptId) return true
         val message = when (status.status) {
             "approved" -> null
+            "verification_required" -> "Pedí ayuda al personal para revisar el ingreso. No vuelvas a transferir."
             "expired" -> "El QR venció. Podés volver a pagar con QR desde el carrito."
             "cancelled" -> "Pago cancelado. Podés volver a pagar con QR desde el carrito."
-            "failed" -> if (status.reason == "cancelled_by_kiosk_timeout_or_user")
+            "failed" -> if (attempt.qrSession?.alias != null)
+                "Transferencia sin confirmar. Si ya pagaste, avisá al personal y no repitas el pago."
+                else if (status.reason == "cancelled_by_kiosk_timeout_or_user")
                 "Pago cancelado. Podés volver a pagar con QR desde el carrito."
                 else "El pago no se completó. Podés volver a pagar con QR desde el carrito."
             else -> return false

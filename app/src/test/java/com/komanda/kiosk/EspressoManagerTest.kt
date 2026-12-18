@@ -1,5 +1,6 @@
 package com.komanda.kiosk
 
+import com.komanda.kiosk.core.network.AliasAvailability
 import com.komanda.kiosk.core.network.BarcodeLookupResponseDto
 import com.komanda.kiosk.core.network.BarcodeSuggestionDto
 import com.komanda.kiosk.core.network.DiscountPage
@@ -315,6 +316,8 @@ open class FakeEspressoApi : KomandaApi {
     }
 
 
+    override suspend fun aliasAvailability(tenantId: String) = Response.success(AliasAvailability(true))
+
     override suspend fun createKioskPaymentSession(
         tenantId: String,
         idempotencyKey: String,
@@ -328,7 +331,8 @@ open class FakeEspressoApi : KomandaApi {
                 cartId = "cart-123",
                 total = "3500.00",
                 currency = "ARS",
-                qrData = "https://mercadopago.com/init_point_mock",
+                qrData = if (body.paymentMethod == "mp_alias") "" else "https://mercadopago.com/init_point_mock",
+                alias = if (body.paymentMethod == "mp_alias") "local.mp" else null,
                 expiresAt = "2026-09-23T16:02:00.000Z",
                 timeoutSeconds = 120
             )
@@ -365,6 +369,23 @@ open class FakeEspressoApi : KomandaApi {
 }
 
 class EspressoManagerTest {
+    @Test
+    fun aliasPaymentWaitsForApprovalAndDoesNotCompleteAmbiguousSale() = runTest {
+        val api = FakeEspressoApi()
+        val manager = EspressoManager("tenant", "Local", api)
+        manager.loadCatalog()
+        manager.onBarcodeScanned("7790895000997")
+        assertTrue(manager.aliasAvailable())
+        val session = manager.startQrPayment(byAlias = true)
+        assertEquals("mp_alias", api.lastPaymentSessionRequest?.paymentMethod)
+        assertEquals("local.mp", session?.alias)
+        assertTrue(manager.handleQrStatus("att-123", KioskPaymentStatusResponse(status = "verification_required")))
+        assertNull(manager.approvedPayment.value)
+        assertNull(manager.activeQrSession.value)
+        assertEquals(1, manager.cart.value.size)
+    }
+
+
     @Test
     fun scaleLabelOffersConversionOfExistingUnit() = runTest {
         val api = FakeEspressoApi()

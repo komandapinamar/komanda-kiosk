@@ -55,6 +55,7 @@ fun KioskQrPaymentDialog(
     onCancel: (attemptId: String) -> Unit,
     notice: String?
 ) {
+    val byAlias = !session.alias.isNullOrBlank()
     var secondsRemaining by remember(session.paymentAttemptId) {
         mutableIntStateOf(session.timeoutSeconds)
     }
@@ -78,7 +79,7 @@ fun KioskQrPaymentDialog(
                     deadline = SystemClock.elapsedRealtime() + it * 1000L
                 }
             }
-            delay(if (status != null) 750L else 1500L)
+            delay(if (byAlias) 5000L else if (status != null) 750L else 1500L)
         }
     }
 
@@ -107,7 +108,7 @@ fun KioskQrPaymentDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "PAGO CON QR",
+                    text = if (byAlias) "TRANSFERENCIA A MERCADO PAGO" else "PAGO CON QR",
                     color = KomandaTokens.AccentTertiary,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
@@ -117,7 +118,7 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Escaneá para pagar",
+                    text = if (byAlias) "Transferí el importe exacto" else "Escaneá para pagar",
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp),
                     fontWeight = FontWeight.Bold,
                     color = Color.White
@@ -135,7 +136,13 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(20.dp))
 
                 // QR Code Display
-                if (secondsRemaining > 0) QrCodeDisplay(
+                if (secondsRemaining > 0 && byAlias) {
+                    Text(session.alias.orEmpty(), color = Color.White, fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(session.holder.orEmpty(), color = KomandaTokens.TextSecondary, fontSize = 20.sp,
+                        textAlign = TextAlign.Center)
+                } else if (secondsRemaining > 0) QrCodeDisplay(
                     content = session.qrData,
                     sizeDp = 360.dp,
                     quietZoneDp = 16.dp
@@ -183,6 +190,7 @@ fun KioskQrPaymentDialog(
 
                 Text(
                     text = notice ?: if (secondsRemaining == 0) "Verificando el estado del pago…"
+                        else if (byAlias) "Verificá el titular e incluí los centavos. La acreditación se confirma automáticamente."
                         else "Apuntá la cámara con Mercado Pago o tu billetera interoperable favorita.",
                     fontSize = 14.sp,
                     color = Color.White.copy(alpha = 0.6f),
@@ -193,6 +201,7 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 Button(
+                    enabled = !byAlias || secondsRemaining > 0,
                     onClick = { onCancel(session.paymentAttemptId) },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -205,7 +214,7 @@ fun KioskQrPaymentDialog(
                     )
                 ) {
                     Text(
-                        text = "Cancelar y volver",
+                        text = if (byAlias) "Todavía no transferí · Cancelar" else "Cancelar y volver",
                         fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
                     )
