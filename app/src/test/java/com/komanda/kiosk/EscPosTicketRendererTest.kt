@@ -167,6 +167,15 @@ class EscPosTicketRendererTest {
     }
 
     @Test
+    fun debinTicketIdentifiesTheCorrectPayment() {
+        val bytes = EscPosTicketRenderer.renderKioskQrApprovedTicket(samplePayload, "ref123", byDebin = true)
+        val text = String(bytes, Charsets.ISO_8859_1)
+        assertTrue(text.contains("MEDIO DE PAGO: DEBIN SPOT"))
+        assertTrue(text.contains("OPERACION DEBIN: ref123"))
+        assertTrue(!text.contains("MERCADO PAGO"))
+    }
+
+    @Test
     fun `renderKioskQrApprovedTicket outputs commercial details and payment status`() {
         val bytes = EscPosTicketRenderer.renderKioskQrApprovedTicket(samplePayload, paymentId = "mp_pay_998877")
         val text = String(bytes, Charsets.ISO_8859_1)

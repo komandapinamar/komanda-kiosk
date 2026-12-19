@@ -1317,8 +1317,8 @@ class EspressoManager(
         }
     }
 
-    suspend fun aliasAvailable(): Boolean = try {
-        api.aliasAvailability(tenantId).body()?.aliasEnabled == true
+    suspend fun debinAvailable(): Boolean = try {
+        api.debinAvailability(tenantId).body()?.debinEnabled == true
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -1328,7 +1328,7 @@ class EspressoManager(
     suspend fun startQrPayment(
         customerName: String = "Cliente Autoservicio",
         discountCode: String? = null,
-        byAlias: Boolean = false
+        byDebin: Boolean = false
     ): KioskPaymentSessionResponse? {
         if (_cart.value.isEmpty() || startingQr || _activeQrSession.value != null) return null
         startingQr = true
@@ -1338,7 +1338,7 @@ class EspressoManager(
             key to line.quantity
         }
         val coupon = discountCode?.trim()?.takeIf { it.isNotEmpty() }
-        val method = if (byAlias) "mp_alias" else "qr"
+        val method = if (byDebin) "debin_spot" else "qr"
         val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, coupon?.let { "$method:$it" } ?: method, customerName)
         val attempt = attemptStore?.getOrStartAttempt(tenantId, cartHash)
             ?: qrAttempt?.takeIf { it.cartHash == cartHash }
@@ -1356,7 +1356,7 @@ class EspressoManager(
                     )
                 },
                 customer = KioskPaymentCustomerRequest(name = customerName),
-                paymentMethod = if (byAlias) method else null,
+                paymentMethod = if (byDebin) method else null,
                 discountCode = discountCode?.trim()?.ifBlank { null }
             )
 
@@ -1364,9 +1364,14 @@ class EspressoManager(
                 val res = api.createKioskPaymentSession(tenantId, attempt.idempotencyKey, request)
                 val created = res.body()
                 if (!res.isSuccessful || created == null) {
-                    val fallback = if (res.code() == 422) "Mercado Pago no está configurado en este local."
+                    val fallback = if (byDebin) "No pudimos iniciar el DEBIN Spot."
+                        else if (res.code() == 422) "Mercado Pago no está configurado en este local."
                         else "Error al iniciar sesión de pago con QR."
                     _statusMessage.value = checkoutProblem(res, fallback)
+                    return null
+                }
+                if (byDebin && (created.method != method || !created.qrData.startsWith("https://"))) {
+                    _statusMessage.value = "No pudimos verificar el enlace de DEBIN."
                     return null
                 }
                 attemptStore?.rememberQrSession(tenantId, attempt, created)
@@ -1394,7 +1399,7 @@ class EspressoManager(
             throw e
         } catch (e: Exception) {
             Log.e(tag, "Start QR payment failed", e)
-            _statusMessage.value = "Error de red al conectar con Mercado Pago."
+            _statusMessage.value = "Error de red al iniciar el pago."
         } finally {
             startingQr = false
             _isLoading.value = false
@@ -1439,13 +1444,18 @@ class EspressoManager(
     fun handleQrStatus(attemptId: String, status: KioskPaymentStatusResponse): Boolean {
         val attempt = qrAttempt ?: return true
         if (attempt.qrSession?.paymentAttemptId != attemptId) return true
+        val byDebin = attempt.qrSession.method == "debin_spot"
         val message = when (status.status) {
             "approved" -> null
-            "verification_required" -> "Pedí ayuda al personal para revisar el ingreso. No vuelvas a transferir."
+            "verification_required" -> {
+                _cart.value = emptyList()
+                _discountPreview.value = null
+                "Pedí ayuda al personal para revisar el cobro. No vuelvas a pagar."
+            }
             "expired" -> "El QR venció. Podés volver a pagar con QR desde el carrito."
             "cancelled" -> "Pago cancelado. Podés volver a pagar con QR desde el carrito."
-            "failed" -> if (attempt.qrSession?.alias != null)
-                "Transferencia sin confirmar. Si ya pagaste, avisá al personal y no repitas el pago."
+            "failed" -> if (byDebin)
+                "El DEBIN se canceló, venció o fue rechazado. Si ya pagaste, avisá al personal."
                 else if (status.reason == "cancelled_by_kiosk_timeout_or_user")
                 "Pago cancelado. Podés volver a pagar con QR desde el carrito."
                 else "El pago no se completó. Podés volver a pagar con QR desde el carrito."
@@ -1455,11 +1465,11 @@ class EspressoManager(
         qrAttempt = null
         _activeQrSession.value = null
         _qrNotice.value = null
-        if (message == null) onPaymentApproved(status) else _statusMessage.value = message
+        if (message == null) onPaymentApproved(status, byDebin) else _statusMessage.value = message
         return true
     }
 
-    private fun onPaymentApproved(statusResponse: KioskPaymentStatusResponse) {
+    private fun onPaymentApproved(statusResponse: KioskPaymentStatusResponse, byDebin: Boolean) {
         val itemsSnapshot = _cart.value.map { line ->
             TicketItem(
                 id = line.item.id,
@@ -1487,13 +1497,13 @@ class EspressoManager(
         _activeQrSession.value = null
         _cart.value = emptyList()
         _discountPreview.value = null
-        _approvedPayment.value = statusResponse
+        _approvedPayment.value = if (byDebin) statusResponse.copy(method = "debin_spot") else statusResponse
         _statusMessage.value = "¡Cobro confirmado! Ticket #$purchaseNum"
 
         printerRouter?.let { router ->
             CoroutineScope(Dispatchers.IO).launch {
                 try {
-                    router.printKioskQrApprovedTicket(payload, statusResponse.paymentId)
+                    router.printKioskQrApprovedTicket(payload, statusResponse.paymentId, byDebin)
                 } catch (e: Exception) {
                     Log.e(tag, "Failed to print approved QR ticket", e)
                 }

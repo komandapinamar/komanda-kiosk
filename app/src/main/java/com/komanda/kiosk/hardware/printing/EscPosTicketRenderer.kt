@@ -119,7 +119,7 @@ object EscPosTicketRenderer {
         return stream.toByteArray()
     }
 
-    fun renderKioskQrApprovedTicket(payload: TicketPayload, paymentId: String? = null): ByteArray {
+    fun renderKioskQrApprovedTicket(payload: TicketPayload, paymentId: String? = null, byDebin: Boolean = false): ByteArray {
         val stream = ByteArrayOutputStream()
         renderSharedHeader(stream, payload, subtitle = "COMPROBANTE DE COMPRA")
 
@@ -146,10 +146,10 @@ object EscPosTicketRenderer {
 
         stream.write(CMD_ALIGN_CENTER)
         stream.write(CMD_BOLD_ON)
-        writeText(stream, "MEDIO DE PAGO: MERCADO PAGO QR\n")
+        writeText(stream, if (byDebin) "MEDIO DE PAGO: DEBIN SPOT\n" else "MEDIO DE PAGO: MERCADO PAGO QR\n")
         writeText(stream, "ESTADO: PAGO APROBADO ONLINE\n")
         if (!paymentId.isNullOrBlank()) {
-            writeText(stream, "OPERACION MP: $paymentId\n")
+            writeText(stream, if (byDebin) "OPERACION DEBIN: $paymentId\n" else "OPERACION MP: $paymentId\n")
         }
         stream.write(CMD_BOLD_OFF)
         writeRule(stream)

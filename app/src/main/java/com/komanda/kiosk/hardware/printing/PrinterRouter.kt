@@ -145,11 +145,12 @@ class PrinterRouter(
      */
     suspend fun printKioskQrApprovedTicket(
         payload: TicketPayload,
-        paymentId: String? = null
+        paymentId: String? = null,
+        byDebin: Boolean = false
     ): Map<String, PrintResult> = withContext(Dispatchers.IO) {
         val targets = printers.value.filter { it.role != PrinterRole.DISABLED }
         val results = mutableMapOf<String, PrintResult>()
-        val bytes = EscPosTicketRenderer.renderKioskQrApprovedTicket(payload, paymentId)
+        val bytes = EscPosTicketRenderer.renderKioskQrApprovedTicket(payload, paymentId, byDebin)
         for (config in targets) {
             val driver = getDriverForConfig(config)
             val res = driver.printRaw(bytes)
