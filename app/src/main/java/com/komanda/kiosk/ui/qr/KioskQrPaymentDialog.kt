@@ -55,6 +55,7 @@ fun KioskQrPaymentDialog(
     onCancel: (attemptId: String) -> Unit,
     notice: String?
 ) {
+    val byDebin = session.method == "debin_spot"
     var secondsRemaining by remember(session.paymentAttemptId) {
         mutableIntStateOf(session.timeoutSeconds)
     }
@@ -78,7 +79,7 @@ fun KioskQrPaymentDialog(
                     deadline = SystemClock.elapsedRealtime() + it * 1000L
                 }
             }
-            delay(if (status != null) 750L else 1500L)
+            delay(if (byDebin) 5000L else if (status != null) 750L else 1500L)
         }
     }
 
@@ -107,7 +108,7 @@ fun KioskQrPaymentDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "PAGO CON QR",
+                    text = if (byDebin) "DEBIN SPOT" else "PAGO CON QR",
                     color = KomandaTokens.AccentTertiary,
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold,
@@ -117,7 +118,7 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Text(
-                    text = "Escaneá para pagar",
+                    text = if (byDebin) "Escaneá con la cámara del celular" else "Escaneá para pagar",
                     style = MaterialTheme.typography.titleLarge.copy(fontSize = 24.sp),
                     fontWeight = FontWeight.Bold,
                     color = Color.White
@@ -138,7 +139,8 @@ fun KioskQrPaymentDialog(
                 if (secondsRemaining > 0) QrCodeDisplay(
                     content = session.qrData,
                     sizeDp = 360.dp,
-                    quietZoneDp = 16.dp
+                    quietZoneDp = 16.dp,
+                    contentDescriptionText = if (byDebin) "Abrir el pago DEBIN Spot" else "Código QR de pago Mercado Pago"
                 )
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -183,6 +185,7 @@ fun KioskQrPaymentDialog(
 
                 Text(
                     text = notice ?: if (secondsRemaining == 0) "Verificando el estado del pago…"
+                        else if (byDebin) "Ingresá tu alias y documento en el celular. Revisá el total y aprobá un único débito en tu banco."
                         else "Apuntá la cámara con Mercado Pago o tu billetera interoperable favorita.",
                     fontSize = 14.sp,
                     color = Color.White.copy(alpha = 0.6f),
@@ -193,6 +196,7 @@ fun KioskQrPaymentDialog(
                 Spacer(modifier = Modifier.height(24.dp))
 
                 Button(
+                    enabled = !byDebin || secondsRemaining > 0,
                     onClick = { onCancel(session.paymentAttemptId) },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -205,7 +209,7 @@ fun KioskQrPaymentDialog(
                     )
                 ) {
                     Text(
-                        text = "Cancelar y volver",
+                        text = if (byDebin) "Solicitar cancelación" else "Cancelar y volver",
                         fontWeight = FontWeight.Medium,
                         fontSize = 14.sp
                     )

@@ -37,6 +37,7 @@ import com.komanda.kiosk.ui.theme.Zinc900
 @Composable
 fun EspressoCheckoutDialog(
     totalAmount: Double,
+    debinEnabled: Boolean = false,
     onSelectPaymentMethod: (method: String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -155,6 +156,21 @@ fun EspressoCheckoutDialog(
                                     lineHeight = 28.sp,
                                     color = KomandaTokens.TextSecondary
                                 )
+                            }
+                        }
+                    }
+                    if (debinEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = KomandaTokens.SurfaceDeep,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, KomandaTokens.Border),
+                            modifier = Modifier.fillMaxWidth().clickable { onSelectPaymentMethod("debin_spot") }
+                        ) {
+                            Column(Modifier.padding(24.dp)) {
+                                Text("DEBIN Spot", fontWeight = FontWeight.Medium,
+                                    fontSize = 30.sp, lineHeight = 36.sp, color = KomandaTokens.TextPrimary)
+                                Text("Usá tu alias y aprobá el total desde tu banco.",
+                                    fontSize = 20.sp, lineHeight = 28.sp, color = KomandaTokens.TextSecondary)
                             }
                         }
                     }

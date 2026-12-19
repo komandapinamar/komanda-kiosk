@@ -1,5 +1,6 @@
 package com.komanda.kiosk
 
+import com.komanda.kiosk.core.network.DebinAvailability
 import com.komanda.kiosk.core.network.BarcodeLookupResponseDto
 import com.komanda.kiosk.core.network.BarcodeSuggestionDto
 import com.komanda.kiosk.core.network.DiscountPage
@@ -315,6 +316,8 @@ open class FakeEspressoApi : KomandaApi {
     }
 
 
+    override suspend fun debinAvailability(tenantId: String) = Response.success(DebinAvailability(true))
+
     override suspend fun createKioskPaymentSession(
         tenantId: String,
         idempotencyKey: String,
@@ -328,7 +331,8 @@ open class FakeEspressoApi : KomandaApi {
                 cartId = "cart-123",
                 total = "3500.00",
                 currency = "ARS",
-                qrData = "https://mercadopago.com/init_point_mock",
+                qrData = if (body.paymentMethod == "debin_spot") "https://local.test/checkout/pay/debin#local/att-123" else "https://mercadopago.com/init_point_mock",
+                method = body.paymentMethod,
                 expiresAt = "2026-09-23T16:02:00.000Z",
                 timeoutSeconds = 120
             )
@@ -365,6 +369,41 @@ open class FakeEspressoApi : KomandaApi {
 }
 
 class EspressoManagerTest {
+    @Test
+    fun debinApprovalDuringCancellationCompletesTheSameSale() = runTest {
+        val api = FakeEspressoApi()
+        val manager = EspressoManager("tenant", "Local", api)
+        manager.loadCatalog()
+        manager.onBarcodeScanned("7790895000997")
+        val session = requireNotNull(manager.startQrPayment(byDebin = true))
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(
+            status = "approved", orderId = "ord-1", purchaseNumber = "10", total = session.total
+        )
+        manager.cancelQrPayment(session.paymentAttemptId)
+        assertNull(manager.activeQrSession.value)
+        assertEquals("debin_spot", manager.approvedPayment.value?.method)
+        assertEquals("ord-1", manager.approvedPayment.value?.orderId)
+        assertTrue(manager.cart.value.isEmpty())
+    }
+
+    @Test
+    fun debinRequiresApprovalAndDoesNotRetryAmbiguousSale() = runTest {
+        val api = FakeEspressoApi()
+        val manager = EspressoManager("tenant", "Local", api)
+        manager.loadCatalog()
+        manager.onBarcodeScanned("7790895000997")
+        assertTrue(manager.debinAvailable())
+        val session = manager.startQrPayment(byDebin = true)
+        assertEquals("debin_spot", api.lastPaymentSessionRequest?.paymentMethod)
+        assertEquals("debin_spot", session?.method)
+        assertEquals("https://local.test/checkout/pay/debin#local/att-123", session?.qrData)
+        assertTrue(manager.handleQrStatus("att-123", KioskPaymentStatusResponse(status = "verification_required")))
+        assertNull(manager.approvedPayment.value)
+        assertNull(manager.activeQrSession.value)
+        assertTrue(manager.cart.value.isEmpty())
+    }
+
+
     @Test
     fun scaleLabelOffersConversionOfExistingUnit() = runTest {
         val api = FakeEspressoApi()

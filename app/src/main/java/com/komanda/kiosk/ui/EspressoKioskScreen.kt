@@ -167,13 +167,16 @@ fun EspressoKioskScreen(
     }
 
     if (showCheckoutDialog) {
+        var debinEnabled by remember(espressoManager) { mutableStateOf(false) }
+        LaunchedEffect(espressoManager) { debinEnabled = espressoManager.debinAvailable() }
         EspressoCheckoutDialog(
+            debinEnabled = debinEnabled,
             totalAmount = discountPreview?.total?.toDoubleOrNull() ?: espressoManager.totalAmount,
             onSelectPaymentMethod = { method ->
                 showCheckoutDialog = false
                 coroutineScope.launch {
-                    if (method == "qr") {
-                        espressoManager.startQrPayment(discountCode = appliedDiscountCode)
+                    if (method == "qr" || method == "debin_spot") {
+                        espressoManager.startQrPayment(discountCode = appliedDiscountCode, byDebin = method == "debin_spot")
                     } else {
                         espressoManager.checkout(method, discountCode = appliedDiscountCode)
                     }
@@ -204,7 +207,7 @@ fun EspressoKioskScreen(
         KioskSuccessScreen(
             total = payment.total ?: "0.00",
             purchaseNumber = payment.purchaseNumber,
-            paymentMethod = "Mercado Pago",
+            paymentMethod = if (payment.method == "debin_spot") "DEBIN Spot" else "Mercado Pago",
             onDismiss = {
                 espressoManager.dismissApprovedPayment()
                 viewMode = KioskViewMode.SCANNER
