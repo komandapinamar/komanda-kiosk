@@ -31,6 +31,7 @@ import com.komanda.kiosk.core.network.UpdateCatalogCategoryRequest
 import com.komanda.kiosk.core.network.UpdateCatalogItemRequest
 import com.komanda.kiosk.core.network.VerifyStaffRequest
 import com.komanda.kiosk.hardware.printing.PrinterRouter
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -65,9 +66,11 @@ data class ScannedProductFeedback(
 
 data class ScaleBarcodeData(
     val pluCode: String,
-    val calculatedSubtotal: Double,
-    val calculatedSubtotalFormatted: String
-)
+    val subtotalCents: Int
+) {
+    val calculatedSubtotal: Double get() = subtotalCents / 100.0
+    val calculatedSubtotalFormatted: String get() = BigDecimal.valueOf(subtotalCents.toLong(), 2).toPlainString()
+}
 
 object ScaleBarcodeParser {
     private val SCALE_EAN13_REGEX = Regex("""^(2[0-9])\d{11}$""")
@@ -89,7 +92,7 @@ object ScaleBarcodeParser {
         return candidate
     }
 
-    fun parse(barcode: String): ScaleBarcodeData? {
+    fun parse(barcode: String, tenantPreset: String? = "express_retail"): ScaleBarcodeData? {
         val clean = barcode.trim()
         if (!SCALE_EAN13_REGEX.matches(clean)) return null
         val digits = clean.map { it.digitToInt() }
@@ -102,12 +105,11 @@ object ScaleBarcodeParser {
         val amountInt = clean.substring(7, 12).toIntOrNull() ?: return null
         if (amountInt <= 0) return null
 
-        val pluCode = clean.substring(2, 7)
-        val formatted = String.format(Locale.US, "%d.00", amountInt)
+        // Express scales with prefix 22 encode the final price in cents, not grams.
+        val encodedInCents = tenantPreset == "express_retail" && clean.startsWith("22")
         return ScaleBarcodeData(
-            pluCode = pluCode,
-            calculatedSubtotal = amountInt.toDouble(),
-            calculatedSubtotalFormatted = formatted
+            pluCode = clean.substring(2, 7),
+            subtotalCents = if (encodedInCents) amountInt else amountInt * 100
         )
     }
 }
@@ -144,7 +146,8 @@ class EspressoManager(
     val tenantName: String,
     private val api: KomandaApi,
     private val printerRouter: PrinterRouter? = null,
-    private val attemptStore: CheckoutAttemptStore? = null
+    private val attemptStore: CheckoutAttemptStore? = null,
+    private val tenantPreset: String? = "express_retail"
 ) {
     private val tag = "EspressoManager"
 
@@ -610,7 +613,7 @@ class EspressoManager(
 
     suspend fun confirmScaleConversion(): String? {
         val item = _conversionItem.value ?: return null
-        val label = _pendingLookup.value?.first?.let(ScaleBarcodeParser::parse) ?: return null
+        val label = _pendingLookup.value?.first?.let { ScaleBarcodeParser.parse(it, tenantPreset) } ?: return null
         if (!isStaffSessionActive() || _activeStaffSession.value?.role != "owner") {
             return "Ingresá como propietario para actualizar el producto."
         }
@@ -630,7 +633,7 @@ class EspressoManager(
             }
             saveCatalogItem(updated)
             dismissPendingLookup()
-            addToCart(updated, fromScan = true, calculatedSubtotal = label.calculatedSubtotal)
+            addToCart(updated, fromScan = true, scaleLabel = label)
             return null
         } catch (e: CancellationException) {
             throw e
@@ -678,7 +681,7 @@ class EspressoManager(
     fun addToCart(
         item: CatalogItemDto,
         fromScan: Boolean = false,
-        calculatedSubtotal: Double? = null
+        scaleLabel: ScaleBarcodeData? = null
     ) {
         if (item.status == "draft") {
             _pendingDraft.value = item
@@ -691,9 +694,9 @@ class EspressoManager(
         }
 
         val current = _cart.value.toMutableList()
-        val isWeightedLine = item.itemType == "weighted" || calculatedSubtotal != null
+        val isWeightedLine = item.itemType == "weighted" || scaleLabel != null
         if (isWeightedLine) {
-            if (calculatedSubtotal == null || calculatedSubtotal <= 0.0) {
+            if (scaleLabel == null || scaleLabel.subtotalCents <= 0) {
                 _statusMessage.value = "Los productos de balanza requieren escanear una etiqueta con importe válido."
                 return
             }
@@ -701,7 +704,7 @@ class EspressoManager(
                 EspressoCartLine(
                     item = item,
                     quantity = 1,
-                    calculatedSubtotal = calculatedSubtotal
+                    scaleLabel = scaleLabel
                 )
             )
         } else {
@@ -714,11 +717,7 @@ class EspressoManager(
             }
         }
         _cart.value = current
-        val displayPrice = if (isWeightedLine && calculatedSubtotal != null) {
-            String.format(Locale.US, "%.2f", calculatedSubtotal)
-        } else {
-            item.price
-        }
+        val displayPrice = scaleLabel?.calculatedSubtotalFormatted ?: item.price
         _statusMessage.value = if (isWeightedLine) {
             "Agregado (Balanza): ${item.name} ($$displayPrice)"
         } else {
@@ -780,7 +779,7 @@ class EspressoManager(
 
         // 0. Check if barcode is an in-store EAN-13 scale label (prefix 20..29)
         if (ScaleBarcodeParser.isScalePrefix(clean)) {
-            val parsedScale = ScaleBarcodeParser.parse(clean)
+            val parsedScale = ScaleBarcodeParser.parse(clean, tenantPreset)
             if (parsedScale == null) {
                 _statusMessage.value = "Etiqueta de balanza inválida o con importe cero."
                 return
@@ -795,7 +794,7 @@ class EspressoManager(
                 addToCart(
                     item = localWeighted,
                     fromScan = true,
-                    calculatedSubtotal = parsedScale.calculatedSubtotal
+                    scaleLabel = parsedScale
                 )
                 return
             }
@@ -810,7 +809,7 @@ class EspressoManager(
                         addToCart(
                             item = item,
                             fromScan = true,
-                            calculatedSubtotal = parsedScale.calculatedSubtotal
+                            scaleLabel = parsedScale
                         )
                     } else {
                         // El lookup de balanza solo devuelve pesables. Consultar el catálogo
@@ -824,7 +823,7 @@ class EspressoManager(
                         replaceCatalogItems(items)
                         val existing = items.find { it.status != "archived" && it.barcode == parsedScale.pluCode }
                         if (existing?.itemType == "weighted") {
-                            addToCart(existing, fromScan = true, calculatedSubtotal = parsedScale.calculatedSubtotal)
+                            addToCart(existing, fromScan = true, scaleLabel = parsedScale)
                             return
                         }
                         _conversionItem.value = existing
