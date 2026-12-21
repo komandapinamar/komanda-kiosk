@@ -35,6 +35,7 @@ import com.komanda.kiosk.core.network.VerifyStaffResponse
 import com.komanda.kiosk.ui.AnalyticsRangePreset
 import com.komanda.kiosk.ui.BulkProductRow
 import com.komanda.kiosk.ui.EspressoManager
+import com.komanda.kiosk.ui.ScaleBarcodeParser
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -383,7 +384,7 @@ class EspressoManagerTest {
         assertNull(manager.confirmScaleConversion())
         assertEquals("weighted", api.items.first().itemType)
         assertEquals(unit.id, manager.cart.value.single().item.id)
-        assertEquals(20000.0, manager.cart.value.single().calculatedSubtotal)
+        assertEquals(200.0, manager.cart.value.single().calculatedSubtotal)
         assertNull(api.lastCatalogItemRequest)
     }
 
@@ -1106,6 +1107,64 @@ class EspressoManagerTest {
         assertTrue(success)
         assertEquals("draft", api.lastCatalogItemRequest?.status)
         assertEquals("draft", manager.items.value.first { it.name == "Alfajor Nuevo" }.status)
+    }
+
+    @Test
+    fun scaleBarcode_gummies105gAt4000PerKg_uses420PesosThroughoutCheckout() = runTest {
+        val api = FakeEspressoApi()
+        api.items.add(
+            CatalogItemDto(
+                id = "gummies",
+                name = "Gomitas",
+                price = "4000.00",
+                itemType = "weighted",
+                barcode = "99954"
+            )
+        )
+        val manager = EspressoManager("tenant-1", "Kiosco", api, tenantPreset = "express_retail")
+        manager.loadCatalog()
+        manager.onBarcodeScanned("2299954420004")
+
+        val line = manager.cart.value.single()
+        assertEquals("gummies", line.item.id)
+        assertEquals(1, line.quantity)
+        assertEquals("420.00", manager.lastScannedProduct.value?.price)
+        assertEquals(420.0, manager.totalAmount, 0.0)
+
+        manager.applyDiscountCode("PROMO10")
+        assertEquals("420.00", api.lastDiscountPreviewRequest?.items?.single()?.calculatedSubtotal)
+        manager.startQrPayment()
+        assertEquals("420.00", api.lastPaymentSessionRequest?.items?.single()?.calculatedSubtotal)
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "cancelled")
+        manager.cancelQrPayment("att-123")
+        manager.checkout("cash")
+        assertEquals("420.00", api.lastDirectOrderRequest?.items?.single()?.calculatedSubtotal)
+    }
+
+    @Test
+    fun scaleBarcode_onlyExpressPrefix22UsesCents() {
+        assertEquals("420.37", ScaleBarcodeParser.parse("2299954420370", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("0.01", ScaleBarcodeParser.parse("2299954000015", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("999.99", ScaleBarcodeParser.parse("2299954999999", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("42000.00", ScaleBarcodeParser.parse("2099954420000", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("42000.00", ScaleBarcodeParser.parse("2299954420004", "gastronomy")?.calculatedSubtotalFormatted)
+        assertNull(ScaleBarcodeParser.parse("2299954420005", "express_retail"))
+        assertNull(ScaleBarcodeParser.parse("2299954000008", "express_retail"))
+    }
+
+    @Test
+    fun scaleBarcode_remoteLookup_keepsEachLabelAmount() = runTest {
+        val api = object : FakeEspressoApi() {
+            override suspend fun lookupBarcode(tenantId: String, barcode: String): Response<BarcodeLookupResponseDto> {
+                val item = items.first().copy(itemType = "weighted", barcode = "00123", price = "4000.00")
+                return Response.success(BarcodeLookupResponseDto(source = "tenant", item = item))
+            }
+        }
+        val manager = EspressoManager("tenant-2", "Otro local", api, tenantPreset = "express_retail")
+        manager.onBarcodeScanned("2200123024503")
+        manager.onBarcodeScanned("2200123000095")
+        assertEquals(listOf("24.50", "0.09"), manager.cart.value.map { it.calculatedSubtotalFormatted })
+        assertEquals(24.59, manager.totalAmount, 0.00001)
     }
 
     @Test

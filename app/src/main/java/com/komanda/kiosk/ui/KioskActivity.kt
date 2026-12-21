@@ -148,13 +148,15 @@ class KioskActivity : ComponentActivity() {
                         val session = state.session
                         val context = LocalContext.current
                         val attemptStore = remember(context) { CheckoutAttemptStore(context) }
-                        val manager = remember(session.tenantId) {
+                        val preset = state.activeTenants.firstOrNull { it.id == session.tenantId }?.preset
+                        val manager = remember(session.tenantId, preset) {
                             EspressoManager(
                                 tenantId = session.tenantId,
                                 tenantName = session.tenantName,
                                 api = api,
                                 printerRouter = printerRouter,
-                                attemptStore = attemptStore
+                                attemptStore = attemptStore,
+                                tenantPreset = preset
                             ).also { activeEspressoManager = it }
                         }
 
