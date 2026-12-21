@@ -205,20 +205,20 @@ private fun AnalyticsKpiCards(data: DashboardAnalyticsDto) {
     }
 }
 
-internal data class DigitalPaymentsTotal(val revenue: String, val ordersCount: Int)
+internal data class RetailPayments(
+    val cash: TenderBreakdownDto,
+    val mercadoPago: TenderBreakdownDto
+)
 
-internal fun digitalPayments(rows: List<TenderBreakdownDto>): DigitalPaymentsTotal {
-    val digital = rows.filter { it.tender == "posnet" || it.tender == "mercadopago" }
-    return DigitalPaymentsTotal(
-        revenue = digital.sumOf { it.revenue.toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO }.toPlainString(),
-        ordersCount = digital.sumOf { it.ordersCount }
+internal fun retailPayments(rows: List<TenderBreakdownDto>): RetailPayments =
+    RetailPayments(
+        cash = rows.find { it.tender == "cash" } ?: TenderBreakdownDto(tender = "cash"),
+        mercadoPago = rows.find { it.tender == "mercadopago" } ?: TenderBreakdownDto(tender = "mercadopago")
     )
-}
 
 @Composable
 private fun AnalyticsKioskCashPanel(data: DashboardAnalyticsDto) {
-    val cashTender = data.tenderBreakdown?.find { it.tender == "cash" }
-    val digitalTender = digitalPayments(data.tenderBreakdown.orEmpty())
+    val payments = retailPayments(data.tenderBreakdown.orEmpty())
     val shift = data.currentCashShift
 
     Row(
@@ -238,16 +238,16 @@ private fun AnalyticsKioskCashPanel(data: DashboardAnalyticsDto) {
         )
         KioskCashCard(
             title = "Cobros en efectivo",
-            value = formatMoney(cashTender?.revenue ?: "0.00"),
-            badge = "${cashTender?.ordersCount ?: 0} pedidos",
+            value = formatMoney(payments.cash.revenue),
+            badge = "${payments.cash.ordersCount} pedidos",
             detail = "Recaudado en caja física en el período.",
             modifier = Modifier.weight(1f)
         )
         KioskCashCard(
-            title = "Tarjetas / digital",
-            value = formatMoney(digitalTender.revenue),
-            badge = "${digitalTender.ordersCount} pedidos",
-            detail = "Cobros por Mercado Pago y Posnet.",
+            title = "Mercado Pago",
+            value = formatMoney(payments.mercadoPago.revenue),
+            badge = "${payments.mercadoPago.ordersCount} pedidos",
+            detail = "Pedidos pagados por QR o en línea.",
             modifier = Modifier.weight(1f)
         )
     }

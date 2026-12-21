@@ -108,7 +108,7 @@ class KioskBackofficeFeaturesSanityTest {
         assertTrue("Analytics must render payment waterfall", content.contains("Cascada Mercado Pago"))
         assertTrue("Analytics must render top products", content.contains("Productos más vendidos"))
         assertTrue("Analytics must render peak hours", content.contains("Horarios con más trabajo"))
-        assertTrue("Analytics must include both digital channels", content.contains("Mercado Pago y Posnet"))
+        assertTrue("Analytics must render Mercado Pago separately", content.contains("title = \"Mercado Pago\""))
         assertTrue("Analytics must render customer recurrence", content.contains("Clientes y promociones"))
     }
 
