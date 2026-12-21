@@ -205,10 +205,20 @@ private fun AnalyticsKpiCards(data: DashboardAnalyticsDto) {
     }
 }
 
+internal data class RetailPayments(
+    val cash: TenderBreakdownDto,
+    val mercadoPago: TenderBreakdownDto
+)
+
+internal fun retailPayments(rows: List<TenderBreakdownDto>): RetailPayments =
+    RetailPayments(
+        cash = rows.find { it.tender == "cash" } ?: TenderBreakdownDto(tender = "cash"),
+        mercadoPago = rows.find { it.tender == "mercadopago" } ?: TenderBreakdownDto(tender = "mercadopago")
+    )
+
 @Composable
 private fun AnalyticsKioskCashPanel(data: DashboardAnalyticsDto) {
-    val cashTender = data.tenderBreakdown?.find { it.tender == "cash" }
-    val digitalTender = data.tenderBreakdown?.find { it.tender == "posnet" || it.tender == "mercadopago" }
+    val payments = retailPayments(data.tenderBreakdown.orEmpty())
     val shift = data.currentCashShift
 
     Row(
@@ -228,16 +238,16 @@ private fun AnalyticsKioskCashPanel(data: DashboardAnalyticsDto) {
         )
         KioskCashCard(
             title = "Cobros en efectivo",
-            value = formatMoney(cashTender?.revenue ?: data.financial.cashLedger.depositsAmount),
-            badge = cashTender?.let { "${it.ordersCount} pedidos" } ?: "Ingresos de caja",
+            value = formatMoney(payments.cash.revenue),
+            badge = "${payments.cash.ordersCount} pedidos",
             detail = "Recaudado en caja física en el período.",
             modifier = Modifier.weight(1f)
         )
         KioskCashCard(
-            title = "Tarjetas / digital",
-            value = formatMoney(digitalTender?.revenue ?: "0.00"),
-            badge = "${digitalTender?.ordersCount ?: 0} pedidos",
-            detail = "Cobros procesados por terminal electrónica.",
+            title = "Mercado Pago",
+            value = formatMoney(payments.mercadoPago.revenue),
+            badge = "${payments.mercadoPago.ordersCount} pedidos",
+            detail = "Pedidos pagados por QR o en línea.",
             modifier = Modifier.weight(1f)
         )
     }
