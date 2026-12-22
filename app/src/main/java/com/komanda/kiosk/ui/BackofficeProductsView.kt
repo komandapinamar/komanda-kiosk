@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -44,6 +45,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.komanda.kiosk.core.network.CatalogItemDto
 import com.komanda.kiosk.ui.theme.Emerald600
 import com.komanda.kiosk.ui.theme.KomandaTokens
 import com.komanda.kiosk.ui.theme.Zinc300
@@ -83,6 +86,21 @@ internal data class EditableProductRow(
     }
 }
 
+internal fun productsForEditor(
+    items: List<CatalogItemDto>,
+    categoryId: String?,
+    search: String
+): List<CatalogItemDto> {
+    val query = search.trim()
+    if (query.isEmpty()) return items.filter { categoryId != null && it.categoryId == categoryId }
+    val plu = ScaleBarcodeParser.parse(query)?.pluCode
+    return items.filter {
+        it.name.contains(query, ignoreCase = true) ||
+            it.barcode?.contains(query, ignoreCase = true) == true ||
+            (plu != null && it.barcode == plu)
+    }
+}
+
 @Composable
 fun BackofficeProductsView(
     espressoManager: EspressoManager,
@@ -98,6 +116,8 @@ fun BackofficeProductsView(
     val scope = rememberCoroutineScope()
     val rows = remember { mutableStateListOf(EditableProductRow()) }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var search by remember { mutableStateOf("") }
+    var refreshFailed by remember { mutableStateOf(false) }
     var showNewCategory by remember { mutableStateOf(false) }
     var editingItemId by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
@@ -111,6 +131,15 @@ fun BackofficeProductsView(
             description = "La carga manual y en bulk de productos requiere autorización del Propietario del comercio."
         )
         return
+    }
+
+    // Other terminals can change the catalog while this kiosk is taking orders.
+    suspend fun refreshProducts() {
+        refreshFailed = !espressoManager.loadCatalog()
+    }
+    LaunchedEffect(espressoManager) { refreshProducts() }
+    val visibleItems = remember(items, selectedCategoryId, search) {
+        productsForEditor(items, selectedCategoryId, search)
     }
 
     Column(
@@ -176,13 +205,28 @@ fun BackofficeProductsView(
             shape = RoundedCornerShape(24.dp)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Categorías", color = KomandaTokens.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Catálogo", color = KomandaTokens.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { scope.launch { refreshProducts() } }, enabled = !isLoading) {
+                        Icon(Icons.Default.Refresh, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Actualizar")
+                    }
+                }
+                if (refreshFailed) {
+                    Text("No se pudo actualizar el catálogo. Los datos pueden estar desactualizados.", color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedTextField(
+                    value = search, onValueChange = { search = it },
+                    label = { Text("Buscar por nombre, código o PLU en todas las categorías") },
+                    singleLine = true, colors = darkFieldColors(), modifier = Modifier.fillMaxWidth()
+                )
                 CategoryDropdown(
                     categories = categories.map {
                         it.id to if (it.status == "active") it.name else "${it.name} · ${catalogStatusLabel(it.status)}"
                     },
                     selectedId = selectedCategoryId,
-                    onSelect = { selectedCategoryId = it; formError = null },
+                    onSelect = { selectedCategoryId = it; search = ""; formError = null },
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(onClick = { showNewCategory = true }, enabled = !isLoading) {
@@ -190,20 +234,21 @@ fun BackofficeProductsView(
                     Spacer(Modifier.width(8.dp))
                     Text("Nueva categoría")
                 }
-                if (selectedCategory == null) {
-                    Text("Seleccioná una categoría para ver sus productos.", color = Zinc400)
+                if (selectedCategory == null && search.isBlank()) {
+                    Text("Buscá un producto o seleccioná una categoría.", color = Zinc400)
                 } else {
-                    val categoryItems = items.filter { it.categoryId == selectedCategory.id }
-                    Text("${selectedCategory.name} · ${categoryItems.size} productos", color = KomandaTokens.TextPrimary)
-                    if (categoryItems.isEmpty()) Text("Esta categoría no tiene productos.", color = Zinc400)
-                    categoryItems.forEach { item ->
+                    val heading = if (search.isBlank()) selectedCategory?.name else "Todas las categorías"
+                    Text("$heading · ${visibleItems.size} ${if (visibleItems.size == 1) "producto" else "productos"}", color = KomandaTokens.TextPrimary)
+                    if (visibleItems.isEmpty() && !isLoading) Text("No se encontraron productos.", color = Zinc400)
+                    visibleItems.forEach { item ->
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(item.name, color = KomandaTokens.TextPrimary, fontWeight = FontWeight.Medium)
+                                val category = if (search.isBlank()) null else categories.find { it.id == item.categoryId }?.name
+                                Text(listOfNotNull(item.name, category).joinToString(" · "), color = KomandaTokens.TextPrimary, fontWeight = FontWeight.Medium)
                                 val saleType = if (item.itemType == "weighted") "por kg · PLU ${item.barcode.orEmpty()}" else "por unidad"
                                 Text("$${item.price} $saleType · ${catalogStatusLabel(item.status)}", color = Zinc400, fontSize = 14.sp)
                             }
@@ -435,6 +480,7 @@ fun BackofficeProductsView(
                 if (created == null) espressoManager.statusMessage.value ?: "No se pudo crear la categoría."
                 else {
                     selectedCategoryId = created.id
+                    search = ""
                     formError = null
                     null
                 }

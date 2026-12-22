@@ -36,6 +36,7 @@ import com.komanda.kiosk.ui.AnalyticsRangePreset
 import com.komanda.kiosk.ui.BulkProductRow
 import com.komanda.kiosk.ui.EspressoManager
 import com.komanda.kiosk.ui.ScaleBarcodeParser
+import com.komanda.kiosk.ui.productsForEditor
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -147,7 +148,7 @@ open class FakeEspressoApi : KomandaApi {
     }
 
     override suspend fun listItems(tenantId: String): Response<CatalogResponse<CatalogItemDto>> =
-        Response.success(CatalogResponse(items))
+        Response.success(CatalogResponse(items.toList()))
 
     override suspend fun lookupBarcode(tenantId: String, barcode: String): Response<BarcodeLookupResponseDto> {
         if (barcode == "001EPC") return Response.success(BarcodeLookupResponseDto("discount", discountCode = "PROMO10"))
@@ -448,6 +449,24 @@ class EspressoManagerTest {
         assertEquals(4, updated.version)
         assertNull(api.lastCatalogItemPatch?.status)
         assertTrue(manager.items.value.none { it.id == paused.id })
+    }
+
+    @Test
+    fun backofficeRefreshFindsNewUnitItemByCategoryNamePluAndScaleLabel() = runTest {
+        val api = FakeEspressoApi()
+        val manager = EspressoManager("tenant-1", "Local", api)
+        manager.loadCatalog()
+        val meat = api.items.first().copy(id = "cut", name = "Colita de cuadril", barcode = "54322")
+        api.items.add(meat)
+        assertTrue(productsForEditor(manager.backofficeItems.value, "cat-1", "cuadril").isEmpty())
+
+        assertTrue(manager.loadCatalog())
+        val items = manager.backofficeItems.value
+        assertTrue(productsForEditor(items, "cat-1", "").contains(meat))
+        assertFalse(productsForEditor(items, "cat-2", "").contains(meat))
+        for (query in listOf(" CUADRIL ", "54322", "2254322700003")) {
+            assertEquals(listOf(meat), productsForEditor(items, "cat-2", query))
+        }
     }
 
     @Test
