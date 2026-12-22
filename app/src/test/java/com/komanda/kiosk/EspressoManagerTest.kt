@@ -208,6 +208,7 @@ open class FakeEspressoApi : KomandaApi {
         }
         val updated = current.copy(
             itemType = body.itemType ?: current.itemType,
+            barcode = body.barcode ?: current.barcode,
             name = body.name ?: current.name,
             price = body.price ?: current.price,
             categoryId = body.categoryId ?: current.categoryId,
@@ -384,7 +385,7 @@ class EspressoManagerTest {
         assertNull(manager.confirmScaleConversion())
         assertEquals("weighted", api.items.first().itemType)
         assertEquals(unit.id, manager.cart.value.single().item.id)
-        assertEquals(200.0, manager.cart.value.single().calculatedSubtotal)
+        assertEquals(2000.0, manager.cart.value.single().calculatedSubtotal)
         assertNull(api.lastCatalogItemRequest)
     }
 
@@ -447,6 +448,67 @@ class EspressoManagerTest {
         assertEquals(4, updated.version)
         assertNull(api.lastCatalogItemPatch?.status)
         assertTrue(manager.items.value.none { it.id == paused.id })
+    }
+
+    @Test
+    fun editMeatFromUnitToWeightedAndCorrectPluWithoutDuplicatingProduct() = runTest {
+        val api = FakeEspressoApi()
+        val meat = api.items.first().copy(name = "Colita", price = "35000.00", barcode = "40007", version = 3)
+        api.items[0] = meat
+        val manager = EspressoManager("tenant-1", "Marisma", api)
+        manager.loadCatalog()
+
+        assertNull(manager.editCatalogItem(meat, meat.name, meat.price, "cat-1", "weighted", meat.barcode))
+        assertEquals("weighted", api.lastCatalogItemPatch?.itemType)
+        assertEquals("40007", api.lastCatalogItemPatch?.barcode)
+        assertEquals(3, api.lastCatalogItemPatch?.version)
+        assertNull(api.lastCatalogItemPatch?.price)
+
+        val converted = manager.backofficeItems.value.single { it.id == meat.id }
+        assertEquals(4, converted.version)
+        assertNull(manager.editCatalogItem(converted, "Colita de cuadril", "35.500,50", "cat-1", barcode = "2254322700003"))
+        val updated = manager.items.value.single { it.id == meat.id }
+        assertEquals("Colita de cuadril", updated.name)
+        assertEquals("35500.50", updated.price)
+        assertEquals("54322", updated.barcode)
+        assertEquals("weighted", updated.itemType)
+        assertEquals(5, updated.version)
+        manager.onBarcodeScanned("2254322700003")
+        assertEquals(meat.id, manager.cart.value.single().item.id)
+        assertEquals("7000.00", manager.cart.value.single().calculatedSubtotalFormatted)
+        assertNull(api.lastCatalogItemRequest)
+    }
+
+    @Test
+    fun publishingAndEditingPriceKeepWeightedTypeAndPlu() = runTest {
+        val api = FakeEspressoApi()
+        api.items[0] = api.items.first().copy(itemType = "weighted", barcode = "40007", status = "draft")
+        val manager = EspressoManager("tenant-1", "Local", api)
+        manager.loadCatalog()
+        assertEquals(1, manager.publishDrafts().publishedItems)
+        assertEquals("weighted", api.lastCatalogItemPatch?.itemType)
+        val active = manager.items.value.first()
+        assertNull(manager.editCatalogItem(active, active.name, "$ 35.000", "cat-1"))
+        assertEquals("weighted", api.lastCatalogItemPatch?.itemType)
+        assertNull(api.lastCatalogItemPatch?.barcode)
+        assertEquals("35000.00", manager.items.value.first().price)
+        assertEquals("40007", manager.items.value.first().barcode)
+    }
+
+    @Test
+    fun editingPluRejectsInvalidOrDuplicateCodesAndPreservesLeadingZeros() = runTest {
+        val api = FakeEspressoApi()
+        val meat = api.items.first().copy(itemType = "weighted", barcode = "40007")
+        api.items[0] = meat
+        api.items[1] = api.items[1].copy(barcode = "00123")
+        val manager = EspressoManager("tenant-1", "Local", api)
+        manager.loadCatalog()
+        for (badCode in listOf("", "00000", "123", "abc12", "123456", "2254322700004", "7790895000997")) {
+            assertNotNull(manager.editCatalogItem(meat, meat.name, meat.price, "cat-1", barcode = badCode))
+        }
+        assertNull(api.lastCatalogItemPatch)
+        assertNull(manager.editCatalogItem(meat, meat.name, meat.price, "cat-1", barcode = "72"))
+        assertEquals("00072", api.lastCatalogItemPatch?.barcode)
     }
 
     @Test
@@ -765,6 +827,8 @@ class EspressoManagerTest {
         assertEquals("2500.50", EspressoManager.normalizePriceString("$ 2500,50"))
         assertEquals("3500.00", EspressoManager.normalizePriceString(" 3500 "))
         assertEquals("1250.50", EspressoManager.normalizePriceString("1.250,50"))
+        assertEquals("40000.00", EspressoManager.normalizePriceString("40.000"))
+        assertEquals("1234567.50", EspressoManager.normalizePriceString("$ 1.234.567,50"))
     }
 
     @Test
@@ -772,6 +836,9 @@ class EspressoManagerTest {
         assertNull(EspressoManager.normalizePriceString("0"))
         assertNull(EspressoManager.normalizePriceString("-10"))
         assertNull(EspressoManager.normalizePriceString("abc"))
+        assertNull(EspressoManager.normalizePriceString("1.2.3,50"))
+        assertNull(EspressoManager.normalizePriceString("1e3"))
+        assertNull(EspressoManager.normalizePriceString("40,000"))
         assertNull(EspressoManager.normalizePriceString(""))
         assertNull(EspressoManager.normalizePriceString("   "))
     }
@@ -1110,13 +1177,13 @@ class EspressoManagerTest {
     }
 
     @Test
-    fun scaleBarcode_gummies105gAt4000PerKg_uses420PesosThroughoutCheckout() = runTest {
+    fun scaleBarcode_gummies105gAt40000PerKg_uses4200PesosThroughoutCheckout() = runTest {
         val api = FakeEspressoApi()
         api.items.add(
             CatalogItemDto(
                 id = "gummies",
                 name = "Gomitas",
-                price = "4000.00",
+                price = "40000.00",
                 itemType = "weighted",
                 barcode = "99954"
             )
@@ -1128,28 +1195,47 @@ class EspressoManagerTest {
         val line = manager.cart.value.single()
         assertEquals("gummies", line.item.id)
         assertEquals(1, line.quantity)
-        assertEquals("420.00", manager.lastScannedProduct.value?.price)
-        assertEquals(420.0, manager.totalAmount, 0.0)
+        assertEquals("4200.00", manager.lastScannedProduct.value?.price)
+        assertEquals(4200.0, manager.totalAmount, 0.0)
 
         manager.applyDiscountCode("PROMO10")
-        assertEquals("420.00", api.lastDiscountPreviewRequest?.items?.single()?.calculatedSubtotal)
+        assertEquals("4200.00", api.lastDiscountPreviewRequest?.items?.single()?.calculatedSubtotal)
         manager.startQrPayment()
-        assertEquals("420.00", api.lastPaymentSessionRequest?.items?.single()?.calculatedSubtotal)
+        assertEquals("4200.00", api.lastPaymentSessionRequest?.items?.single()?.calculatedSubtotal)
         api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "cancelled")
         manager.cancelQrPayment("att-123")
         manager.checkout("cash")
-        assertEquals("420.00", api.lastDirectOrderRequest?.items?.single()?.calculatedSubtotal)
+        assertEquals("4200.00", api.lastDirectOrderRequest?.items?.single()?.calculatedSubtotal)
     }
 
     @Test
-    fun scaleBarcode_onlyExpressPrefix22UsesCents() {
-        assertEquals("420.37", ScaleBarcodeParser.parse("2299954420370", "express_retail")?.calculatedSubtotalFormatted)
-        assertEquals("0.01", ScaleBarcodeParser.parse("2299954000015", "express_retail")?.calculatedSubtotalFormatted)
-        assertEquals("999.99", ScaleBarcodeParser.parse("2299954999999", "express_retail")?.calculatedSubtotalFormatted)
+    fun changingTheCatalogReferenceDoesNotRepriceAnExistingScaleLabel() = runTest {
+        val api = FakeEspressoApi()
+        val gummies = api.items.first().copy(
+            itemType = "weighted", barcode = "99954", name = "Gomitas", price = "40000.00"
+        )
+        api.items[0] = gummies
+        val manager = EspressoManager("tenant-1", "Marisma", api)
+        manager.loadCatalog()
+        manager.onBarcodeScanned("2299954420004")
+        assertNull(manager.editCatalogItem(gummies, gummies.name, "50.000", "cat-1"))
+        manager.onBarcodeScanned("2299954420004")
+        assertEquals(listOf("40000.00", "50000.00"), manager.cart.value.map { it.item.price })
+        assertEquals(listOf("4200.00", "4200.00"), manager.cart.value.map { it.calculatedSubtotalFormatted })
+        assertEquals(8400.0, manager.totalAmount, 0.0)
+    }
+
+    @Test
+    fun scaleBarcode_onlyExpressPrefix22UsesTenthsOfAPeso() {
+        assertEquals("4000.00", ScaleBarcodeParser.parse("2299954400006", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("4203.70", ScaleBarcodeParser.parse("2299954420370", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("0.10", ScaleBarcodeParser.parse("2299954000015", "express_retail")?.calculatedSubtotalFormatted)
+        assertEquals("9999.90", ScaleBarcodeParser.parse("2299954999999", "express_retail")?.calculatedSubtotalFormatted)
         assertEquals("42000.00", ScaleBarcodeParser.parse("2099954420000", "express_retail")?.calculatedSubtotalFormatted)
         assertEquals("42000.00", ScaleBarcodeParser.parse("2299954420004", "gastronomy")?.calculatedSubtotalFormatted)
         assertNull(ScaleBarcodeParser.parse("2299954420005", "express_retail"))
         assertNull(ScaleBarcodeParser.parse("2299954000008", "express_retail"))
+        assertNull(ScaleBarcodeParser.parse("2200000001009", "express_retail"))
     }
 
     @Test
@@ -1163,8 +1249,8 @@ class EspressoManagerTest {
         val manager = EspressoManager("tenant-2", "Otro local", api, tenantPreset = "express_retail")
         manager.onBarcodeScanned("2200123024503")
         manager.onBarcodeScanned("2200123000095")
-        assertEquals(listOf("24.50", "0.09"), manager.cart.value.map { it.calculatedSubtotalFormatted })
-        assertEquals(24.59, manager.totalAmount, 0.00001)
+        assertEquals(listOf("245.00", "0.90"), manager.cart.value.map { it.calculatedSubtotalFormatted })
+        assertEquals(245.90, manager.totalAmount, 0.00001)
     }
 
     @Test

@@ -57,7 +57,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.komanda.kiosk.core.network.CatalogItemDto
 import com.komanda.kiosk.ui.theme.Emerald600
 import com.komanda.kiosk.ui.theme.KomandaTokens
 import com.komanda.kiosk.ui.theme.Zinc300
@@ -100,7 +99,7 @@ fun BackofficeProductsView(
     val rows = remember { mutableStateListOf(EditableProductRow()) }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
     var showNewCategory by remember { mutableStateOf(false) }
-    var editingItem by remember { mutableStateOf<CatalogItemDto?>(null) }
+    var editingItemId by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
     var scanningRowId by remember { mutableStateOf<String?>(null) }
 
@@ -205,9 +204,10 @@ fun BackofficeProductsView(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, color = KomandaTokens.TextPrimary, fontWeight = FontWeight.Medium)
-                                Text("$${item.price} · ${catalogStatusLabel(item.status)}", color = Zinc400, fontSize = 14.sp)
+                                val saleType = if (item.itemType == "weighted") "por kg · PLU ${item.barcode.orEmpty()}" else "por unidad"
+                                Text("$${item.price} $saleType · ${catalogStatusLabel(item.status)}", color = Zinc400, fontSize = 14.sp)
                             }
-                            TextButton(onClick = { editingItem = item }, enabled = !isLoading) {
+                            TextButton(onClick = { editingItemId = item.id }, enabled = !isLoading) {
                                 Text("Editar", color = KomandaTokens.AccentTertiary)
                             }
                         }
@@ -448,29 +448,60 @@ fun BackofficeProductsView(
         }
     }
 
-    editingItem?.let { item ->
-        var name by remember(item.id) { mutableStateOf(item.name) }
-        var price by remember(item.id) { mutableStateOf(item.price) }
-        var categoryId by remember(item.id) { mutableStateOf(item.categoryId) }
+    items.firstOrNull { it.id == editingItemId }?.let { item ->
+        val original = remember(item.id, item.version) {
+            EditableProductRow(
+                localId = item.id, name = item.name, price = item.price,
+                itemType = item.itemType, barcode = item.barcode.orEmpty()
+            )
+        }
+        var row by remember(original, item.version) { mutableStateOf(original) }
+        var categoryId by remember(item.id, item.version) { mutableStateOf(item.categoryId) }
+        var scanning by remember(item.id) { mutableStateOf(false) }
+        val weighted = row.itemType == "weighted"
         val destinations = categories.filter {
             it.id == item.categoryId || (it.status != "archived" && (item.status != "active" || it.status == "active"))
         }
         CatalogEditDialog(
             title = "Editar producto",
             confirmLabel = "Guardar cambios",
-            canSave = name.isNotBlank() && price.isNotBlank() && categoryId != null &&
-                (name.trim() != item.name || price.trim() != item.price || categoryId != item.categoryId),
-            onClose = { editingItem = null },
-            onSave = { espressoManager.editCatalogItem(item, name, price, categoryId.orEmpty()) }
+            canSave = row.name.isNotBlank() && row.price.isNotBlank() && categoryId != null &&
+                (row != original || categoryId != item.categoryId),
+            onClose = { editingItemId = null },
+            onSave = {
+                espressoManager.editCatalogItem(item, row.name, row.price, categoryId.orEmpty(), row.itemType, row.barcode)
+            }
         ) { saving ->
             OutlinedTextField(
-                value = name, onValueChange = { name = it }, label = { Text("Nombre del producto") },
+                value = row.name, onValueChange = { row = row.copy(name = it) }, label = { Text("Nombre del producto") },
                 singleLine = true, enabled = !saving, colors = darkFieldColors(), modifier = Modifier.fillMaxWidth()
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Vender por peso", color = KomandaTokens.TextPrimary, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = weighted, enabled = !saving,
+                    onCheckedChange = { row = row.copy(itemType = if (it) "weighted" else "unit") }
+                )
+            }
+            if (weighted && item.itemType != "weighted" && (item.trackStock || item.stockQuantity > 0 || item.isGeneric)) {
+                Text("Al guardar se quitará el modo genérico y se pondrá en cero el stock por unidad.", color = Zinc400)
+            }
+            OutlinedTextField(
+                value = row.barcode, onValueChange = { row = row.withBarcode(it) },
+                label = { Text(if (weighted) "PLU de balanza (1 a 5 dígitos)" else "Código de barras") },
+                singleLine = true, enabled = !saving, colors = darkFieldColors(), modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    IconButton(onClick = { scanning = true }, enabled = !saving) {
+                        Icon(Icons.Default.QrCodeScanner, "Escanear código con la cámara", tint = KomandaTokens.AccentTertiary)
+                    }
+                }
             )
             OutlinedTextField(
-                value = price, onValueChange = { price = it }, label = { Text(if (item.itemType == "weighted") "Precio ref. / kg" else "Precio") },
+                value = row.price, onValueChange = { row = row.copy(price = it) },
+                label = { Text(if (weighted) "Precio de referencia por kg" else "Precio") },
                 singleLine = true, enabled = !saving, colors = darkFieldColors(), modifier = Modifier.fillMaxWidth()
             )
+            if (weighted) Text("Al escanear se cobra el importe de la etiqueta.", color = Zinc400, fontSize = 14.sp)
             CategoryDropdown(
                 categories = destinations.map { it.id to if (it.status == "active") it.name else "${it.name} · ${catalogStatusLabel(it.status)}" },
                 selectedId = categoryId,
@@ -480,6 +511,15 @@ fun BackofficeProductsView(
                 enabled = !saving
             )
             if (item.status == "active") Text("Los productos activos solo se pueden mover a categorías publicadas.", color = Zinc400, fontSize = 14.sp)
+        }
+        if (scanning) {
+            BarcodeScannerDialog(
+                onDismiss = { scanning = false },
+                onBarcodeScanned = { code ->
+                    row = row.withBarcode(code.trim())
+                    scanning = false
+                }
+            )
         }
     }
 

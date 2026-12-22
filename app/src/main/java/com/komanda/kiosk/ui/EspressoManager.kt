@@ -81,15 +81,10 @@ object ScaleBarcodeParser {
     }
 
     fun normalizePlu(code: String): String {
-        val digits = code.trim().filter { it.isDigit() }
-        if (digits.isEmpty()) return ""
-        val candidate = if (SCALE_EAN13_REGEX.matches(digits)) {
-            digits.substring(2, 7)
-        } else {
-            digits.takeLast(5).padStart(5, '0')
-        }
-        if (candidate == "00000" || candidate.length != 5) return ""
-        return candidate
+        val clean = code.trim()
+        if (isScalePrefix(clean)) return parse(clean)?.pluCode.orEmpty()
+        if (clean.length !in 1..5 || clean.any { it !in '0'..'9' }) return ""
+        return clean.padStart(5, '0').takeUnless { it == "00000" }.orEmpty()
     }
 
     fun parse(barcode: String, tenantPreset: String? = "express_retail"): ScaleBarcodeData? {
@@ -105,11 +100,13 @@ object ScaleBarcodeParser {
         val amountInt = clean.substring(7, 12).toIntOrNull() ?: return null
         if (amountInt <= 0) return null
 
-        // Express scales with prefix 22 encode the final price in cents, not grams.
-        val encodedInCents = tenantPreset == "express_retail" && clean.startsWith("22")
+        val pluCode = clean.substring(2, 7)
+        if (pluCode == "00000") return null
+        // D8–D12 encode the final amount. Express 22 uses tenths of a peso.
+        val centsPerUnit = if (tenantPreset == "express_retail" && clean.startsWith("22")) 10 else 100
         return ScaleBarcodeData(
-            pluCode = clean.substring(2, 7),
-            subtotalCents = if (encodedInCents) amountInt else amountInt * 100
+            pluCode = pluCode,
+            subtotalCents = amountInt * centsPerUnit
         )
     }
 }
@@ -571,6 +568,7 @@ class EspressoManager(
                         itemId = item.id,
                         ifMatch = item.version.toString(),
                         body = UpdateCatalogItemRequest(
+                            itemType = item.itemType,
                             status = "active",
                             version = item.version
                         )
@@ -929,11 +927,41 @@ class EspressoManager(
     }
 
     /** Returns a message for the editor on failure, or null after saving. */
-    suspend fun editCatalogItem(item: CatalogItemDto, name: String, price: String, categoryId: String): String? {
+    suspend fun editCatalogItem(
+        item: CatalogItemDto,
+        name: String,
+        price: String,
+        categoryId: String,
+        itemType: String = item.itemType,
+        barcode: String? = item.barcode
+    ): String? {
         val cleanName = name.trim()
         if (cleanName.isBlank()) return "Ingresá el nombre del producto."
         val newPrice = if (price.trim() == item.price) null
             else normalizePriceString(price) ?: return "Ingresá un precio válido."
+        val code = barcode.orEmpty().trim()
+        val newBarcode = when (itemType) {
+            "weighted" -> ScaleBarcodeParser.normalizePlu(code).ifBlank {
+                return "Ingresá un PLU de 1 a 5 dígitos distinto de cero o escaneá una etiqueta válida."
+            }
+            "unit" -> {
+                if (ScaleBarcodeParser.isScalePrefix(code) && code != item.barcode) {
+                    return "Revisá la etiqueta de balanza y su PLU."
+                }
+                if (code.isBlank() && !item.barcode.isNullOrBlank()) return "Ingresá el código de reemplazo."
+                code.ifBlank { null }
+            }
+            else -> return "Seleccioná un tipo de venta válido."
+        }
+        if (itemType != item.itemType && _cart.value.any { it.item.id == item.id }) {
+            return "Quitá el producto del carrito antes de cambiar el tipo de venta."
+        }
+        if (newBarcode != null && newBarcode != item.barcode) {
+            val duplicate = _backofficeItems.value.firstOrNull {
+                it.id != item.id && it.status != "archived" && it.barcode == newBarcode
+            }
+            if (duplicate != null) return "El código $newBarcode ya se usa en «${duplicate.name}»."
+        }
         val destination = _categories.value.find { it.id == categoryId }
             ?: return "Seleccioná una categoría."
         val moved = destination.id != item.categoryId
@@ -951,6 +979,8 @@ class EspressoManager(
                 ifMatch = item.version.toString(),
                 body = UpdateCatalogItemRequest(
                     version = item.version,
+                    itemType = itemType,
+                    barcode = newBarcode?.takeIf { it != item.barcode || itemType != item.itemType },
                     name = cleanName.takeIf { it != item.name },
                     price = newPrice,
                     categoryId = destination.id.takeIf { moved }
@@ -966,8 +996,16 @@ class EspressoManager(
             return when (res.code()) {
                 403 -> "No tenés permiso para modificar productos."
                 409, 412 -> {
-                    loadCatalog()
-                    "No se pudieron guardar los cambios. Si el producto cambió en otra pantalla, cerrá y volvé a abrir el editor."
+                    when (extractProblemDetail(res)) {
+                        "Duplicate barcode." -> "Ya existe un producto con ese código o PLU."
+                        "Duplicate item name." -> "Ya existe un producto con ese nombre."
+                        "Item category must be active." -> "Publicá la categoría antes de guardar el producto."
+                        "Item media must be ready." -> "La imagen o el video del producto aún no está listo."
+                        else -> {
+                            loadCatalog()
+                            "No se guardaron los cambios. Revisá la última versión del producto y volvé a intentarlo."
+                        }
+                    }
                 }
                 else -> extractProblemDetail(res) ?: "No se pudo guardar el producto (HTTP ${res.code()})."
             }
@@ -1014,24 +1052,15 @@ class EspressoManager(
     }
 
     companion object {
-        private val MONEY_REGEX = Regex("""^\d{1,10}\.\d{2}$""")
+        private val GROUPED_PRICE = Regex("""\d{1,3}(\.\d{3})+(,\d{1,2})?""")
+        private val MONEY_REGEX = Regex("""\d{1,10}([.,]\d{1,2})?""")
 
         fun normalizePriceString(price: String): String? {
-            val trimmed = price.trim().replace("$", "").replace(" ", "")
-            if (trimmed.isBlank()) return null
-
-            // Support numbers with thousand dots and decimal commas (e.g. 1.250,50 or 1.500)
-            val clean = if (trimmed.contains(",") && trimmed.contains(".")) {
-                trimmed.replace(".", "").replace(",", ".")
-            } else {
-                trimmed.replace(",", ".")
-            }
-
-            val doubleVal = clean.toDoubleOrNull() ?: return null
-            if (doubleVal <= 0 || doubleVal.isNaN() || doubleVal.isInfinite()) return null
-            val formatted = String.format(java.util.Locale.US, "%.2f", doubleVal)
-            if (!formatted.matches(MONEY_REGEX)) return null
-            return formatted
+            val trimmed = price.trim().removePrefix("$").trim()
+            val clean = if (GROUPED_PRICE.matches(trimmed)) trimmed.replace(".", "") else trimmed
+            if (!MONEY_REGEX.matches(clean)) return null
+            val amount = clean.replace(',', '.').toBigDecimal()
+            return amount.takeIf { it.signum() > 0 }?.setScale(2)?.toPlainString()
         }
     }
 
