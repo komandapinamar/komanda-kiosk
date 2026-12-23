@@ -82,8 +82,12 @@ object ScaleBarcodeParser {
             (tenantPreset == "express_retail" && EXTENDED_EXPRESS_REGEX.matches(clean))
     }
 
-    fun isIncompleteExpressLabel(code: String, tenantPreset: String?): Boolean =
-        tenantPreset != "gastronomy" && code.startsWith("22") && code.length == 13
+    private fun hasValidEan13CheckDigit(code: String): Boolean {
+        val sum = (0 until 12).sumOf { index ->
+            code[index].digitToInt() * if (index % 2 == 0) 1 else 3
+        }
+        return (10 - sum % 10) % 10 == code.last().digitToInt()
+    }
 
     fun normalizePlu(code: String): String {
         val clean = code.trim()
@@ -94,27 +98,20 @@ object ScaleBarcodeParser {
 
     fun parse(barcode: String, tenantPreset: String? = "express_retail"): ScaleBarcodeData? {
         val clean = barcode.trim()
-        if (!isScalePrefix(clean, tenantPreset) || isIncompleteExpressLabel(clean, tenantPreset)) return null
+        if (!isScalePrefix(clean, tenantPreset)) return null
+        if (clean.length == 13 && !hasValidEan13CheckDigit(clean)) return null
+
         val pluCode = clean.substring(2, 7)
-        if (pluCode == "00000") return null
+        // Express 22 stores tenths of a peso. The trailing digit is separate at every length.
+        val amount = clean.substring(7, clean.lastIndex).toInt()
+        if (pluCode == "00000" || amount == 0) return null
 
-        // Extended Express labels carry 7 or 8 digits of cents after the PLU, including the last digit.
-        if (clean.length > 13) {
-            val cents = clean.substring(7).toInt()
-            return if (cents > 0) ScaleBarcodeData(pluCode, cents) else null
+        val centsPerUnit = when {
+            !clean.startsWith("22") || tenantPreset == "gastronomy" -> 100
+            tenantPreset == "express_retail" -> 10
+            else -> return null
         }
-
-        val digits = clean.map { it.digitToInt() }
-        val sum = digits.take(12).mapIndexed { idx, d ->
-            d * if (idx % 2 == 0) 1 else 3
-        }.sum()
-        val expectedCheck = (10 - (sum % 10)) % 10
-        if (expectedCheck != digits[12]) return null
-
-        val amountInt = clean.substring(7, 12).toIntOrNull() ?: return null
-        if (amountInt <= 0) return null
-
-        return ScaleBarcodeData(pluCode, amountInt * 100)
+        return ScaleBarcodeData(pluCode, amount * centsPerUnit)
     }
 }
 
@@ -790,11 +787,7 @@ class EspressoManager(
         if (ScaleBarcodeParser.isScalePrefix(clean, tenantPreset)) {
             val parsedScale = ScaleBarcodeParser.parse(clean, tenantPreset)
             if (parsedScale == null) {
-                _statusMessage.value = if (ScaleBarcodeParser.isIncompleteExpressLabel(clean, tenantPreset)) {
-                    "Etiqueta de balanza incompleta. Escaneá los 14 o 15 dígitos."
-                } else {
-                    "Etiqueta de balanza inválida o con importe cero."
-                }
+                _statusMessage.value = "Etiqueta de balanza inválida o con importe cero."
                 return
             }
             val localWeighted = _items.value.find {
