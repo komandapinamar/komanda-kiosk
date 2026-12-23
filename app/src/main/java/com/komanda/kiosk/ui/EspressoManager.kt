@@ -82,6 +82,9 @@ object ScaleBarcodeParser {
             (tenantPreset == "express_retail" && EXTENDED_EXPRESS_REGEX.matches(clean))
     }
 
+    fun isIncompleteExpressLabel(code: String, tenantPreset: String?): Boolean =
+        tenantPreset != "gastronomy" && code.startsWith("22") && code.length == 13
+
     fun normalizePlu(code: String): String {
         val clean = code.trim()
         if (isScalePrefix(clean)) return parse(clean)?.pluCode.orEmpty()
@@ -91,7 +94,7 @@ object ScaleBarcodeParser {
 
     fun parse(barcode: String, tenantPreset: String? = "express_retail"): ScaleBarcodeData? {
         val clean = barcode.trim()
-        if (!isScalePrefix(clean, tenantPreset)) return null
+        if (!isScalePrefix(clean, tenantPreset) || isIncompleteExpressLabel(clean, tenantPreset)) return null
         val pluCode = clean.substring(2, 7)
         if (pluCode == "00000") return null
 
@@ -111,12 +114,7 @@ object ScaleBarcodeParser {
         val amountInt = clean.substring(7, 12).toIntOrNull() ?: return null
         if (amountInt <= 0) return null
 
-        // EAN-13 reserves D13 for the check digit. Express 22 uses tenths of a peso.
-        val centsPerUnit = if (tenantPreset == "express_retail" && clean.startsWith("22")) 10 else 100
-        return ScaleBarcodeData(
-            pluCode = pluCode,
-            subtotalCents = amountInt * centsPerUnit
-        )
+        return ScaleBarcodeData(pluCode, amountInt * 100)
     }
 }
 
@@ -473,6 +471,10 @@ class EspressoManager(
                     failed.add(index to "Código PLU numérico válido obligatorio para balanza")
                     return@forEach
                 }
+                if (row.itemType == "unit" && ScaleBarcodeParser.isScalePrefix(normalizedBarcode.orEmpty(), tenantPreset)) {
+                    failed.add(index to "Revisá la etiqueta de balanza y su PLU.")
+                    return@forEach
+                }
 
                 val request = CreateCatalogItemRequest(
                     categoryId = cleanCategoryId,
@@ -788,7 +790,11 @@ class EspressoManager(
         if (ScaleBarcodeParser.isScalePrefix(clean, tenantPreset)) {
             val parsedScale = ScaleBarcodeParser.parse(clean, tenantPreset)
             if (parsedScale == null) {
-                _statusMessage.value = "Etiqueta de balanza inválida o con importe cero."
+                _statusMessage.value = if (ScaleBarcodeParser.isIncompleteExpressLabel(clean, tenantPreset)) {
+                    "Etiqueta de balanza incompleta. Escaneá los 14 o 15 dígitos."
+                } else {
+                    "Etiqueta de balanza inválida o con importe cero."
+                }
                 return
             }
             val localWeighted = _items.value.find {
@@ -1113,6 +1119,10 @@ class EspressoManager(
             }
             if (itemType == "weighted" && normalizedBarcode.isNullOrBlank()) {
                 _statusMessage.value = "El Código PLU numérico (1 a 5 dígitos, distinto de 00000) es obligatorio para productos de balanza."
+                return false
+            }
+            if (itemType == "unit" && ScaleBarcodeParser.isScalePrefix(normalizedBarcode.orEmpty(), tenantPreset)) {
+                _statusMessage.value = "Revisá la etiqueta de balanza y su PLU."
                 return false
             }
             val request = CreateCatalogItemRequest(

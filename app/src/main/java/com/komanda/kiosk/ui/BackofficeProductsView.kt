@@ -84,6 +84,11 @@ internal data class EditableProductRow(
         val label = ScaleBarcodeParser.parse(code) ?: return copy(barcode = code)
         return copy(itemType = "weighted", barcode = label.pluCode, trackStock = false)
     }
+
+    // A keyboard scanner may still send a 15th digit. Normalize the PLU when saving.
+    fun withBarcodeInput(code: String): EditableProductRow =
+        if (ScaleBarcodeParser.parse(code) == null) copy(barcode = code)
+        else copy(itemType = "weighted", barcode = code, trackStock = false)
 }
 
 internal fun productsForEditor(
@@ -533,7 +538,7 @@ fun BackofficeProductsView(
                 Text("Al guardar se quitará el modo genérico y se pondrá en cero el stock por unidad.", color = Zinc400)
             }
             OutlinedTextField(
-                value = row.barcode, onValueChange = { row = row.withBarcode(it) },
+                value = row.barcode, onValueChange = { row = row.withBarcodeInput(it) },
                 label = { Text(if (weighted) "PLU de balanza (1 a 5 dígitos)" else "Código de barras") },
                 singleLine = true, enabled = !saving, colors = darkFieldColors(), modifier = Modifier.fillMaxWidth(),
                 trailingIcon = {
@@ -728,7 +733,7 @@ private fun BulkProductRowEditor(
                 )
                 OutlinedTextField(
                     value = row.barcode,
-                    onValueChange = { onChange(row.withBarcode(it)) },
+                    onValueChange = { onChange(row.withBarcodeInput(it)) },
                     label = { Text(if (row.itemType == "weighted") "PLU (5 dígitos)" else "Código (opcional)") },
                     singleLine = true,
                     colors = darkFieldColors(),

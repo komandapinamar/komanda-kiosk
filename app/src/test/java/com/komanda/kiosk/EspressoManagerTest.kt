@@ -374,13 +374,13 @@ class EspressoManagerTest {
         val unit = api.items.first().copy(barcode = "99954")
         api.items[0] = unit
         val manager = EspressoManager("tenant", "Local", api)
-        manager.onBarcodeScanned("2299954200002")
+        manager.onBarcodeScanned("22999540200000")
         assertEquals(unit.id, manager.conversionItem.value?.id)
         assertNotNull(manager.confirmScaleConversion())
         assertNull(api.lastCatalogItemPatch)
         manager.dismissPendingLookup()
         assertNull(manager.conversionItem.value)
-        manager.onBarcodeScanned("2299954200002")
+        manager.onBarcodeScanned("22999540200000")
         api.mockVerifyStaffRole = "owner"
         manager.verifyStaffCredentials("owner@example.com", "password")
         assertNull(manager.confirmScaleConversion())
@@ -464,7 +464,7 @@ class EspressoManagerTest {
         val items = manager.backofficeItems.value
         assertTrue(productsForEditor(items, "cat-1", "").contains(meat))
         assertFalse(productsForEditor(items, "cat-2", "").contains(meat))
-        for (query in listOf(" CUADRIL ", "54322", "2254322700003", "22543224507500", "225432212345678")) {
+        for (query in listOf(" CUADRIL ", "54322", "22543224507500", "225432212345678")) {
             assertEquals(listOf(meat), productsForEditor(items, "cat-2", query))
         }
     }
@@ -485,16 +485,16 @@ class EspressoManagerTest {
 
         val converted = manager.backofficeItems.value.single { it.id == meat.id }
         assertEquals(4, converted.version)
-        assertNull(manager.editCatalogItem(converted, "Colita de cuadril", "35.500,50", "cat-1", barcode = "2254322700003"))
+        assertNull(manager.editCatalogItem(converted, "Colita de cuadril", "35.500,50", "cat-1", barcode = "22543224507500"))
         val updated = manager.items.value.single { it.id == meat.id }
         assertEquals("Colita de cuadril", updated.name)
         assertEquals("35500.50", updated.price)
         assertEquals("54322", updated.barcode)
         assertEquals("weighted", updated.itemType)
         assertEquals(5, updated.version)
-        manager.onBarcodeScanned("2254322700003")
+        manager.onBarcodeScanned("22543224507500")
         assertEquals(meat.id, manager.cart.value.single().item.id)
-        assertEquals("7000.00", manager.cart.value.single().calculatedSubtotalFormatted)
+        assertEquals("45075.00", manager.cart.value.single().calculatedSubtotalFormatted)
         assertNull(api.lastCatalogItemRequest)
     }
 
@@ -1196,65 +1196,50 @@ class EspressoManagerTest {
     }
 
     @Test
-    fun scaleBarcode_gummies105gAt40000PerKg_uses4200PesosThroughoutCheckout() = runTest {
-        val api = FakeEspressoApi()
-        api.items.add(
-            CatalogItemDto(
-                id = "gummies",
-                name = "Gomitas",
-                price = "40000.00",
-                itemType = "weighted",
-                barcode = "99954"
-            )
-        )
-        val manager = EspressoManager("tenant-1", "Kiosco", api, tenantPreset = "express_retail")
+    fun scaleBarcode_incompleteExpress22CannotChargeEvenWithAValidEanChecksum() = runTest {
+        val api = object : FakeEspressoApi() {
+            override suspend fun lookupBarcode(tenantId: String, barcode: String): Response<BarcodeLookupResponseDto> {
+                throw AssertionError("Incomplete label reached barcode lookup")
+            }
+        }
+        api.items[0] = api.items.first().copy(itemType = "weighted", barcode = "99954")
+        api.items[1] = api.items[1].copy(itemType = "unit", barcode = "2299954420004")
+        val manager = EspressoManager("tenant-1", "Kiosco", api)
         manager.loadCatalog()
         manager.onBarcodeScanned("2299954420004")
 
-        val line = manager.cart.value.single()
-        assertEquals("gummies", line.item.id)
-        assertEquals(1, line.quantity)
-        assertEquals("4200.00", manager.lastScannedProduct.value?.price)
-        assertEquals(4200.0, manager.totalAmount, 0.0)
-
-        manager.applyDiscountCode("PROMO10")
-        assertEquals("4200.00", api.lastDiscountPreviewRequest?.items?.single()?.calculatedSubtotal)
-        manager.startQrPayment()
-        assertEquals("4200.00", api.lastPaymentSessionRequest?.items?.single()?.calculatedSubtotal)
-        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "cancelled")
-        manager.cancelQrPayment("att-123")
-        manager.checkout("cash")
-        assertEquals("4200.00", api.lastDirectOrderRequest?.items?.single()?.calculatedSubtotal)
+        assertTrue(manager.cart.value.isEmpty())
+        assertNull(manager.lastScannedProduct.value)
+        assertNull(manager.pendingLookup.value)
+        assertTrue(manager.statusMessage.value.orEmpty().contains("14 o 15"))
+        assertEquals("", ScaleBarcodeParser.normalizePlu("2299954420004"))
     }
 
     @Test
     fun changingTheCatalogReferenceDoesNotRepriceAnExistingScaleLabel() = runTest {
         val api = FakeEspressoApi()
-        val gummies = api.items.first().copy(
-            itemType = "weighted", barcode = "99954", name = "Gomitas", price = "40000.00"
+        val meat = api.items.first().copy(
+            itemType = "weighted", barcode = "54322", name = "Colita", price = "35000.00"
         )
-        api.items[0] = gummies
+        api.items[0] = meat
         val manager = EspressoManager("tenant-1", "Marisma", api)
         manager.loadCatalog()
-        manager.onBarcodeScanned("2299954420004")
-        assertNull(manager.editCatalogItem(gummies, gummies.name, "50.000", "cat-1"))
-        manager.onBarcodeScanned("2299954420004")
-        assertEquals(listOf("40000.00", "50000.00"), manager.cart.value.map { it.item.price })
-        assertEquals(listOf("4200.00", "4200.00"), manager.cart.value.map { it.calculatedSubtotalFormatted })
-        assertEquals(8400.0, manager.totalAmount, 0.0)
+        manager.onBarcodeScanned("22543224507500")
+        assertNull(manager.editCatalogItem(meat, meat.name, "50.000", "cat-1"))
+        manager.onBarcodeScanned("22543224507500")
+        assertEquals(listOf("35000.00", "50000.00"), manager.cart.value.map { it.item.price })
+        assertEquals(listOf("45075.00", "45075.00"), manager.cart.value.map { it.calculatedSubtotalFormatted })
+        assertEquals(90150.0, manager.totalAmount, 0.0)
     }
 
     @Test
-    fun scaleBarcode_onlyExpressPrefix22UsesTenthsOfAPeso() {
-        assertEquals("4000.00", ScaleBarcodeParser.parse("2299954400006", "express_retail")?.calculatedSubtotalFormatted)
-        assertEquals("4203.70", ScaleBarcodeParser.parse("2299954420370", "express_retail")?.calculatedSubtotalFormatted)
-        assertEquals("0.10", ScaleBarcodeParser.parse("2299954000015", "express_retail")?.calculatedSubtotalFormatted)
-        assertEquals("9999.90", ScaleBarcodeParser.parse("2299954999999", "express_retail")?.calculatedSubtotalFormatted)
+    fun scaleBarcode_express22RequiresAtLeastFourteenDigits() {
+        for (code in listOf("2299954420004", "2254322700003", "2299954400006", "2299954420370", "2299954000015")) {
+            assertNull(ScaleBarcodeParser.parse(code, "express_retail"))
+            assertNull(ScaleBarcodeParser.parse(code, null))
+        }
         assertEquals("42000.00", ScaleBarcodeParser.parse("2099954420000", "express_retail")?.calculatedSubtotalFormatted)
-        assertEquals("42000.00", ScaleBarcodeParser.parse("2299954420004", "gastronomy")?.calculatedSubtotalFormatted)
-        assertNull(ScaleBarcodeParser.parse("2299954420005", "express_retail"))
-        assertNull(ScaleBarcodeParser.parse("2299954000008", "express_retail"))
-        assertNull(ScaleBarcodeParser.parse("2200000001009", "express_retail"))
+        assertEquals("40000.00", ScaleBarcodeParser.parse("2299954400006", "gastronomy")?.calculatedSubtotalFormatted)
     }
 
     @Test
@@ -1314,8 +1299,8 @@ class EspressoManagerTest {
             }
         }
         val manager = EspressoManager("tenant-2", "Otro local", api, tenantPreset = "express_retail")
-        manager.onBarcodeScanned("2200123024503")
-        manager.onBarcodeScanned("2200123000095")
+        manager.onBarcodeScanned("22001230024500")
+        manager.onBarcodeScanned("22001230000090")
         assertEquals(listOf("245.00", "0.90"), manager.cart.value.map { it.calculatedSubtotalFormatted })
         assertEquals(245.90, manager.totalAmount, 0.00001)
         manager.clearCart()
