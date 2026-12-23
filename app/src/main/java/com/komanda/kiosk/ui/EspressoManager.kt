@@ -73,11 +73,13 @@ data class ScaleBarcodeData(
 }
 
 object ScaleBarcodeParser {
-    private val SCALE_EAN13_REGEX = Regex("""^(2[0-9])\d{11}$""")
+    private val SCALE_EAN13_REGEX = Regex("2[0-9]{12}")
+    private val EXTENDED_EXPRESS_REGEX = Regex("22[0-9]{12,13}")
 
-    fun isScalePrefix(barcode: String): Boolean {
+    fun isScalePrefix(barcode: String, tenantPreset: String? = "express_retail"): Boolean {
         val clean = barcode.trim()
-        return SCALE_EAN13_REGEX.matches(clean)
+        return SCALE_EAN13_REGEX.matches(clean) ||
+            (tenantPreset == "express_retail" && EXTENDED_EXPRESS_REGEX.matches(clean))
     }
 
     fun normalizePlu(code: String): String {
@@ -89,7 +91,16 @@ object ScaleBarcodeParser {
 
     fun parse(barcode: String, tenantPreset: String? = "express_retail"): ScaleBarcodeData? {
         val clean = barcode.trim()
-        if (!SCALE_EAN13_REGEX.matches(clean)) return null
+        if (!isScalePrefix(clean, tenantPreset)) return null
+        val pluCode = clean.substring(2, 7)
+        if (pluCode == "00000") return null
+
+        // Extended Express labels carry 7 or 8 digits of cents after the PLU, including the last digit.
+        if (clean.length > 13) {
+            val cents = clean.substring(7).toInt()
+            return if (cents > 0) ScaleBarcodeData(pluCode, cents) else null
+        }
+
         val digits = clean.map { it.digitToInt() }
         val sum = digits.take(12).mapIndexed { idx, d ->
             d * if (idx % 2 == 0) 1 else 3
@@ -100,9 +111,7 @@ object ScaleBarcodeParser {
         val amountInt = clean.substring(7, 12).toIntOrNull() ?: return null
         if (amountInt <= 0) return null
 
-        val pluCode = clean.substring(2, 7)
-        if (pluCode == "00000") return null
-        // D8–D12 encode the final amount. Express 22 uses tenths of a peso.
+        // EAN-13 reserves D13 for the check digit. Express 22 uses tenths of a peso.
         val centsPerUnit = if (tenantPreset == "express_retail" && clean.startsWith("22")) 10 else 100
         return ScaleBarcodeData(
             pluCode = pluCode,
@@ -775,8 +784,8 @@ class EspressoManager(
         if (clean.isBlank() || _pendingDraft.value != null || _pendingLookup.value != null) return
         touchStaffActivity()
 
-        // 0. Check if barcode is an in-store EAN-13 scale label (prefix 20..29)
-        if (ScaleBarcodeParser.isScalePrefix(clean)) {
+        // Resolve local scale labels before looking up a unit item or a discount.
+        if (ScaleBarcodeParser.isScalePrefix(clean, tenantPreset)) {
             val parsedScale = ScaleBarcodeParser.parse(clean, tenantPreset)
             if (parsedScale == null) {
                 _statusMessage.value = "Etiqueta de balanza inválida o con importe cero."
@@ -945,7 +954,7 @@ class EspressoManager(
                 return "Ingresá un PLU de 1 a 5 dígitos distinto de cero o escaneá una etiqueta válida."
             }
             "unit" -> {
-                if (ScaleBarcodeParser.isScalePrefix(code) && code != item.barcode) {
+                if (ScaleBarcodeParser.isScalePrefix(code, tenantPreset) && code != item.barcode) {
                     return "Revisá la etiqueta de balanza y su PLU."
                 }
                 if (code.isBlank() && !item.barcode.isNullOrBlank()) return "Ingresá el código de reemplazo."

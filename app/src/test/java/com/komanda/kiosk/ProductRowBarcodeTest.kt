@@ -7,10 +7,12 @@ import org.junit.Test
 
 class ProductRowBarcodeTest {
     @Test fun scaleLabelSelectsWeightedAndExtractsPlu() {
-        val row = EditableProductRow(trackStock = true).withBarcode("2299954200002")
-        assertEquals("weighted", row.itemType)
-        assertEquals("99954", row.barcode)
-        assertFalse(row.trackStock)
+        for (code in listOf("2299954200002", "22999544007500", "229995412345678")) {
+            val row = EditableProductRow(trackStock = true).withBarcode(code)
+            assertEquals("weighted", row.itemType)
+            assertEquals("99954", row.barcode)
+            assertFalse(row.trackStock)
+        }
     }
 
     @Test fun ambiguousOrInvalidCodePreservesSelectedType() {

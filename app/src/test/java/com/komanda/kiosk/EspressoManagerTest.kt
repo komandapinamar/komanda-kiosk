@@ -464,7 +464,7 @@ class EspressoManagerTest {
         val items = manager.backofficeItems.value
         assertTrue(productsForEditor(items, "cat-1", "").contains(meat))
         assertFalse(productsForEditor(items, "cat-2", "").contains(meat))
-        for (query in listOf(" CUADRIL ", "54322", "2254322700003")) {
+        for (query in listOf(" CUADRIL ", "54322", "2254322700003", "22543224507500", "225432212345678")) {
             assertEquals(listOf(meat), productsForEditor(items, "cat-2", query))
         }
     }
@@ -1258,6 +1258,54 @@ class EspressoManagerTest {
     }
 
     @Test
+    fun scaleBarcode_extendedExpressLabelsKeepFullAmountThroughCheckout() = runTest {
+        val api = FakeEspressoApi()
+        api.items[0] = api.items.first().copy(itemType = "weighted", barcode = "54322", price = "35000.00")
+        val manager = EspressoManager("tenant-1", "Kiosco", api, tenantPreset = "express_retail")
+        manager.loadCatalog()
+
+        manager.onBarcodeScanned("22543224507500")
+        assertEquals("35000.00", manager.cart.value.single().item.price)
+        assertEquals("45075.00", manager.lastScannedProduct.value?.price)
+        assertEquals(45075.0, manager.totalAmount, 0.0)
+        manager.onBarcodeScanned("225432212345678")
+        val expected = listOf("45075.00", "123456.78")
+        assertEquals(expected, manager.cart.value.map { it.calculatedSubtotalFormatted })
+        assertEquals(168531.78, manager.totalAmount, 0.00001)
+        assertTrue(manager.cart.value.all { it.quantity == 1 && it.item.barcode == "54322" })
+
+        manager.applyDiscountCode("PROMO10")
+        assertEquals(expected, api.lastDiscountPreviewRequest?.items?.map { it.calculatedSubtotal })
+        manager.startQrPayment()
+        assertEquals(expected, api.lastPaymentSessionRequest?.items?.map { it.calculatedSubtotal })
+        api.mockPaymentStatusResponse = KioskPaymentStatusResponse(status = "cancelled")
+        manager.cancelQrPayment("att-123")
+        manager.checkout("cash")
+        assertEquals(expected, api.lastDirectOrderRequest?.items?.map { it.calculatedSubtotal })
+    }
+
+    @Test
+    fun scaleBarcode_extendedFormatIsLimitedToExpress22AndRejectsInvalidFields() = runTest {
+        assertEquals("54322", ScaleBarcodeParser.normalizePlu("22543224507500"))
+        assertEquals("40075.00", ScaleBarcodeParser.parse("22543224007500")?.calculatedSubtotalFormatted)
+        assertEquals("54322", ScaleBarcodeParser.normalizePlu("225432212345678"))
+        assertEquals("0.01", ScaleBarcodeParser.parse(" 22543220000001 ")?.calculatedSubtotalFormatted)
+        assertEquals("999999.99", ScaleBarcodeParser.parse("225432299999999")?.calculatedSubtotalFormatted)
+        assertNull(ScaleBarcodeParser.parse("22543224007500", "gastronomy"))
+        assertNull(ScaleBarcodeParser.parse("225432212345678", null))
+        for (code in listOf("20543224007500", "22543224X07500", "2254322400750000")) {
+            assertNull(ScaleBarcodeParser.parse(code))
+        }
+        val manager = EspressoManager("tenant-1", "Kiosco", FakeEspressoApi())
+        for (code in listOf("22543220000000", "225432200000000", "22000004007500", "220000012345678")) {
+            assertNull(ScaleBarcodeParser.parse(code))
+            manager.onBarcodeScanned(code)
+            assertTrue(manager.cart.value.isEmpty())
+            assertNull(manager.pendingLookup.value)
+        }
+    }
+
+    @Test
     fun scaleBarcode_remoteLookup_keepsEachLabelAmount() = runTest {
         val api = object : FakeEspressoApi() {
             override suspend fun lookupBarcode(tenantId: String, barcode: String): Response<BarcodeLookupResponseDto> {
@@ -1270,6 +1318,10 @@ class EspressoManagerTest {
         manager.onBarcodeScanned("2200123000095")
         assertEquals(listOf("245.00", "0.90"), manager.cart.value.map { it.calculatedSubtotalFormatted })
         assertEquals(245.90, manager.totalAmount, 0.00001)
+        manager.clearCart()
+        manager.onBarcodeScanned("22001234007500")
+        manager.onBarcodeScanned("220012312345678")
+        assertEquals(listOf("40075.00", "123456.78"), manager.cart.value.map { it.calculatedSubtotalFormatted })
     }
 
     @Test
