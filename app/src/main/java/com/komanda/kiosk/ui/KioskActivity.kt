@@ -51,7 +51,7 @@ class KioskActivity : ComponentActivity() {
     private lateinit var api: KomandaApi
     private lateinit var printerRouter: PrinterRouter
     private var activeEspressoManager: EspressoManager? = null
-    private var editingDiscounts = false
+    private var currentScreen by mutableStateOf(EspressoScreen.KIOSK)
 
     private var currentBaseUrl by mutableStateOf(BuildConfig.DEFAULT_BASE_URL)
     private val barcodeBuffer = StringBuilder()
@@ -89,7 +89,6 @@ class KioskActivity : ComponentActivity() {
         setContent {
             KomandaTheme {
                 val authState by authManager.authState.collectAsStateWithLifecycle()
-                var currentScreen by remember { mutableStateOf(EspressoScreen.KIOSK) }
 
                 when (val state = authState) {
                     is AuthState.Initializing -> {
@@ -174,7 +173,6 @@ class KioskActivity : ComponentActivity() {
                             EspressoScreen.BACKOFFICE -> {
                                 BackofficeScreen(
                                     espressoManager = manager,
-                                    onDiscountScreenChanged = { editingDiscounts = it },
                                     onBackToKiosk = {
                                         manager.endStaffSession()
                                         currentScreen = EspressoScreen.KIOSK
@@ -196,8 +194,8 @@ class KioskActivity : ComponentActivity() {
     // pero es la firma publica de android.app.Activity: el override es intencional.
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // In discount administration a keyboard-wedge scanner fills the focused EPC field.
-        if (editingDiscounts) return super.dispatchKeyEvent(event)
+        // Backoffice scans belong to the focused search, PLU or discount field.
+        if (currentScreen == EspressoScreen.BACKOFFICE) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             val now = System.currentTimeMillis()
             // Barcode scanners type characters with very small latency (<50ms between keys)

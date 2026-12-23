@@ -77,15 +77,10 @@ enum class BackofficeTab {
 @Composable
 fun BackofficeScreen(
     espressoManager: EspressoManager,
-    onDiscountScreenChanged: (Boolean) -> Unit = {},
     onBackToKiosk: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf(BackofficeTab.CAJA) }
-    androidx.compose.runtime.DisposableEffect(selectedTab) {
-        onDiscountScreenChanged(selectedTab == BackofficeTab.DESCUENTOS)
-        onDispose { onDiscountScreenChanged(false) }
-    }
     val activeStaffSession by espressoManager.activeStaffSession.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
     val isLoading by espressoManager.isLoading.collectAsStateWithLifecycle()
