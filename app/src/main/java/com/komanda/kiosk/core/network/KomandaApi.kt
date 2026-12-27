@@ -44,6 +44,29 @@ interface KomandaApi {
         @Body body: CreateDirectOrderRequest
     ): Response<OrderDto>
 
+    @GET("/api/v1/tenants/{tenantId}/orders/history")
+    suspend fun orderHistory(
+        @Path("tenantId") tenantId: String,
+        @Query("q") query: String?,
+        @Query("status") status: String?,
+        @Query("cursor") cursor: String?
+    ): Response<OrderHistoryPage>
+
+    @GET("/api/v1/tenants/{tenantId}/orders/{orderId}")
+    suspend fun orderDetail(
+        @Path("tenantId") tenantId: String,
+        @Path("orderId") orderId: String
+    ): Response<OrderDto>
+
+    @POST("/api/v1/tenants/{tenantId}/orders/{orderId}/refund-cash")
+    suspend fun refundCash(
+        @Path("tenantId") tenantId: String,
+        @Path("orderId") orderId: String,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Header("If-Match") version: Int,
+        @Body body: RefundCashRequest
+    ): Response<RefundCashResponse>
+
     @GET("/api/v1/tenants/{tenantId}/catalog/categories")
     suspend fun listCategories(
         @Path("tenantId") tenantId: String

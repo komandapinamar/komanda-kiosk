@@ -23,6 +23,9 @@ import com.komanda.kiosk.core.network.KioskPaymentSessionRequest
 import com.komanda.kiosk.core.network.KioskPaymentSessionResponse
 import com.komanda.kiosk.core.network.KioskPaymentStatusResponse
 import com.komanda.kiosk.core.network.KomandaApi
+import com.komanda.kiosk.core.network.OrderHistoryPage
+import com.komanda.kiosk.core.network.RefundCashRequest
+import com.komanda.kiosk.core.network.RefundCashResponse
 import com.komanda.kiosk.core.network.MobileContextResponse
 import com.komanda.kiosk.core.network.MobileLoginRequest
 import com.komanda.kiosk.core.network.MobileLoginResponse
@@ -36,6 +39,8 @@ import com.komanda.kiosk.ui.AnalyticsRangePreset
 import com.komanda.kiosk.ui.BulkProductRow
 import com.komanda.kiosk.ui.EspressoManager
 import com.komanda.kiosk.ui.ScaleBarcodeParser
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -47,6 +52,12 @@ import org.junit.Test
 import retrofit2.Response
 
 open class FakeEspressoApi : KomandaApi {
+    override suspend fun orderHistory(tenantId: String, query: String?, status: String?, cursor: String?): Response<OrderHistoryPage> =
+        error("Unexpected orderHistory")
+    override suspend fun orderDetail(tenantId: String, orderId: String): Response<OrderDto> =
+        error("Unexpected orderDetail")
+    override suspend fun refundCash(tenantId: String, orderId: String, idempotencyKey: String, version: Int, body: RefundCashRequest): Response<RefundCashResponse> =
+        error("Unexpected refundCash")
     override suspend fun listDiscounts(tenantId: String, offset: Int): Response<DiscountPage> = Response.success(DiscountPage(emptyList(), 0))
     override suspend fun createDiscount(tenantId: String, body: NewDiscount): Response<DiscountSummary> = error("Unexpected createDiscount")
     override suspend fun setDiscountEpc(tenantId: String, id: String, version: Int, body: Map<String, String>): Response<DiscountSummary> = error("Unexpected setDiscountEpc")
@@ -111,9 +122,11 @@ open class FakeEspressoApi : KomandaApi {
             tenantId = tenantId,
             locationId = "loc-1",
             purchaseNumber = "1042",
-            fulfillmentStatus = "approved",
-            paymentStatus = "paid",
-            source = "espresso_kiosk",
+            fulfillmentStatus = if (body.paymentStatus == "paid") "ready" else "approved",
+            paymentStatus = body.paymentStatus ?: "paid",
+            tender = body.tender,
+            source = "admin_direct",
+            version = 1,
             total = "3500.00",
             currency = "ARS"
         )
@@ -632,8 +645,49 @@ class EspressoManagerTest {
         assertEquals(0, manager.cart.value.size)
         assertEquals("Pago en efectivo en mostrador", api.lastDirectOrderRequest?.notes)
         assertEquals("cash", api.lastDirectOrderRequest?.tender)
-        assertEquals("pending", api.lastDirectOrderRequest?.paymentStatus)
-        assertTrue(manager.statusMessage.value?.contains("Acercate a caja a abonar en efectivo") == true)
+        assertEquals("paid", api.lastDirectOrderRequest?.paymentStatus)
+        assertTrue(manager.statusMessage.value?.contains("Venta #1042 registrada") == true)
+        assertTrue(manager.statusMessage.value?.contains("lista para entregar") == true)
+    }
+
+    @Test
+    fun checkoutCash_doesNotCollectForAPresetOutsideExpress() = runTest {
+        for (preset in listOf("gastronomy", null)) {
+            val api = FakeEspressoApi()
+            val manager = EspressoManager("local", "Test", api, tenantPreset = preset)
+            manager.addToCart(CatalogItemDto("agua", "Agua", price = "3500.00"))
+            assertTrue(manager.checkout("cash"))
+            assertEquals("pending", api.lastDirectOrderRequest?.paymentStatus)
+        }
+    }
+
+    @Test
+    fun checkoutCash_onlySubmitsOnceAndNeverCallsAPendingReceiptPaid() = runTest {
+        val started = CompletableDeferred<Unit>()
+        val complete = CompletableDeferred<Unit>()
+        var count = 0
+        val api = object : FakeEspressoApi() {
+            override suspend fun createDirectOrder(
+                tenantId: String, idempotencyKey: String, body: CreateDirectOrderRequest
+            ): Response<OrderDto> {
+                count++
+                started.complete(Unit)
+                complete.await()
+                val order = super.createDirectOrder(tenantId, idempotencyKey, body).body()!!
+                return Response.success(order.copy(paymentStatus = "pending", fulfillmentStatus = "approved"))
+            }
+        }
+        val manager = EspressoManager("local", "Test", api)
+        manager.addToCart(CatalogItemDto("agua", "Agua", price = "3500.00"))
+        val first = async { manager.checkout("cash") }
+        started.await()
+        assertFalse(manager.checkout("cash"))
+        complete.complete(Unit)
+        assertFalse(first.await())
+        assertEquals(1, count)
+        assertTrue(manager.cart.value.isEmpty())
+        assertTrue(manager.statusMessage.value!!.contains("sin confirmar el cobro"))
+        assertFalse(manager.isLoading.value)
     }
 
     @Test

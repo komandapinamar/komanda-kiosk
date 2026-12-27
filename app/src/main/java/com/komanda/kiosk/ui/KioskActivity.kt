@@ -51,7 +51,7 @@ class KioskActivity : ComponentActivity() {
     private lateinit var api: KomandaApi
     private lateinit var printerRouter: PrinterRouter
     private var activeEspressoManager: EspressoManager? = null
-    private var editingDiscounts = false
+    private var backofficeTextEntry = false
 
     private var currentBaseUrl by mutableStateOf(BuildConfig.DEFAULT_BASE_URL)
     private val barcodeBuffer = StringBuilder()
@@ -174,7 +174,10 @@ class KioskActivity : ComponentActivity() {
                             EspressoScreen.BACKOFFICE -> {
                                 BackofficeScreen(
                                     espressoManager = manager,
-                                    onDiscountScreenChanged = { editingDiscounts = it },
+                                    onTextEntryChanged = {
+                                        barcodeBuffer.clear()
+                                        backofficeTextEntry = it
+                                    },
                                     onBackToKiosk = {
                                         manager.endStaffSession()
                                         currentScreen = EspressoScreen.KIOSK
@@ -196,8 +199,7 @@ class KioskActivity : ComponentActivity() {
     // pero es la firma publica de android.app.Activity: el override es intencional.
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // In discount administration a keyboard-wedge scanner fills the focused EPC field.
-        if (editingDiscounts) return super.dispatchKeyEvent(event)
+        if (backofficeTextEntry) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             val now = System.currentTimeMillis()
             // Barcode scanners type characters with very small latency (<50ms between keys)
@@ -225,6 +227,13 @@ class KioskActivity : ComponentActivity() {
             }
         }
         return super.dispatchKeyEvent(event)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        activeEspressoManager?.let {
+            if (it.isStaffSessionActive()) it.touchStaffActivity()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
