@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Lock
@@ -44,6 +45,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,9 +68,11 @@ import com.komanda.kiosk.ui.theme.Zinc800
 import com.komanda.kiosk.ui.theme.Zinc900
 import com.komanda.kiosk.ui.theme.Zinc950
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 
 enum class BackofficeTab {
     CAJA,
+    HISTORIAL,
     PRODUCTOS,
     DESCUENTOS
 }
@@ -77,14 +81,14 @@ enum class BackofficeTab {
 @Composable
 fun BackofficeScreen(
     espressoManager: EspressoManager,
-    onDiscountScreenChanged: (Boolean) -> Unit = {},
+    onTextEntryChanged: (Boolean) -> Unit = {},
     onBackToKiosk: () -> Unit
 ) {
     val coroutineScope = rememberCoroutineScope()
     var selectedTab by remember { mutableStateOf(BackofficeTab.CAJA) }
     androidx.compose.runtime.DisposableEffect(selectedTab) {
-        onDiscountScreenChanged(selectedTab == BackofficeTab.DESCUENTOS)
-        onDispose { onDiscountScreenChanged(false) }
+        onTextEntryChanged(selectedTab == BackofficeTab.DESCUENTOS || selectedTab == BackofficeTab.HISTORIAL)
+        onDispose { onTextEntryChanged(false) }
     }
     val activeStaffSession by espressoManager.activeStaffSession.collectAsStateWithLifecycle()
     val activeShift by espressoManager.activeShift.collectAsStateWithLifecycle()
@@ -98,7 +102,12 @@ fun BackofficeScreen(
     var showOpenShiftDialog by remember { mutableStateOf(false) }
     var showCloseShiftDialog by remember { mutableStateOf(false) }
 
-    val role = activeStaffSession?.role ?: "employee"
+    LaunchedEffect(espressoManager) {
+        while (espressoManager.isStaffSessionActive()) delay(15_000L)
+        onBackToKiosk()
+    }
+    val staff = activeStaffSession ?: return
+    val role = staff.role
     val isEmployee = role == "employee"
     val isOwner = role == "owner"
     val isPrivileged = role == "admin" || role == "owner"
@@ -110,13 +119,10 @@ fun BackofficeScreen(
         onBackToKiosk()
     }
 
-    LaunchedEffect(Unit) {
-        espressoManager.loadCashShift()
-    }
-
-    LaunchedEffect(selectedTab, isOwner) {
-        if (selectedTab == BackofficeTab.CAJA && isOwner) {
-            espressoManager.loadAnalytics()
+    LaunchedEffect(espressoManager, selectedTab, isOwner) {
+        if (selectedTab == BackofficeTab.CAJA) {
+            espressoManager.loadCashShift()
+            if (isOwner) espressoManager.loadAnalytics()
         }
     }
 
@@ -244,8 +250,17 @@ fun BackofficeScreen(
                 Tab(
                     selected = selectedTab == BackofficeTab.CAJA,
                     onClick = { selectedTab = BackofficeTab.CAJA },
-                    text = { Text("Control de Caja", fontWeight = FontWeight.Bold, fontSize = 14.sp) },
+                    text = { Text(if (isCompact) "Caja" else "Control de Caja", fontWeight = FontWeight.Bold, fontSize = 14.sp) },
                     icon = { Icon(Icons.Default.PointOfSale, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    selectedContentColor = KomandaTokens.AccentTertiary,
+                    unselectedContentColor = Zinc400
+                )
+                Tab(
+                    selected = selectedTab == BackofficeTab.HISTORIAL,
+                    enabled = staff.canManageOrders,
+                    onClick = { selectedTab = BackofficeTab.HISTORIAL },
+                    text = { Text("Historial", fontWeight = FontWeight.Bold, fontSize = 14.sp) },
+                    icon = { Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     selectedContentColor = KomandaTokens.AccentTertiary,
                     unselectedContentColor = Zinc400
                 )
@@ -268,7 +283,7 @@ fun BackofficeScreen(
                 )
             }
 
-            if (!statusMessage.isNullOrBlank()) {
+            if (selectedTab != BackofficeTab.HISTORIAL && !statusMessage.isNullOrBlank()) {
                 Surface(
                     color = Zinc900,
                     modifier = Modifier.fillMaxWidth()
@@ -308,6 +323,11 @@ fun BackofficeScreen(
                             }
                         }
                     )
+                }
+                BackofficeTab.HISTORIAL -> if (staff.canManageOrders) {
+                    key(espressoManager, staff.userId, staff.authenticatedAtMillis) {
+                        BackofficeOrdersView(espressoManager.orderHistory)
+                    }
                 }
                 BackofficeTab.PRODUCTOS -> {
                     BackofficeProductsView(

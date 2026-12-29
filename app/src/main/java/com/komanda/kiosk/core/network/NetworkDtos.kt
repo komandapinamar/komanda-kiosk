@@ -52,7 +52,10 @@ data class OrderDto(
     val subtotal: String = "0.00",
     val discountTotal: String = "0.00",
     val total: String = "0.00",
-    val currency: String = "ARS"
+    val currency: String = "ARS",
+    val tender: String? = null,
+    val version: Int = 0,
+    val createdAt: String? = null
 )
 
 @JsonClass(generateAdapter = true)

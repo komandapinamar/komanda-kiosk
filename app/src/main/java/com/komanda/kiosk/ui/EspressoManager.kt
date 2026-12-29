@@ -31,6 +31,7 @@ import com.komanda.kiosk.core.network.UpdateCatalogCategoryRequest
 import com.komanda.kiosk.core.network.UpdateCatalogItemRequest
 import com.komanda.kiosk.core.network.VerifyStaffRequest
 import com.komanda.kiosk.hardware.printing.PrinterRouter
+import com.komanda.kiosk.hardware.printing.PrintResult
 import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -213,6 +214,12 @@ class EspressoManager(
 
     private val _activeStaffSession = MutableStateFlow<StaffSession?>(null)
     val activeStaffSession: StateFlow<StaffSession?> = _activeStaffSession.asStateFlow()
+
+    internal val orderHistory = BackofficeOrders(tenantId, api) {
+        if (!isStaffSessionActive()) return@BackofficeOrders null
+        touchStaffActivity()
+        _activeStaffSession.value
+    }
 
     private val _lastScannedProduct = MutableStateFlow<ScannedProductFeedback?>(null)
     val lastScannedProduct: StateFlow<ScannedProductFeedback?> = _lastScannedProduct.asStateFlow()
@@ -1136,12 +1143,12 @@ class EspressoManager(
         _isLoading.value = true
         try {
             val res = api.verifyStaff(tenantId, VerifyStaffRequest(email = email.trim(), password = password))
-            if (res.isSuccessful && res.body()?.authorized == true) {
+            val body = res.body()
+            if (res.isSuccessful && body?.authorized == true && !body.userId.isNullOrBlank() && !body.role.isNullOrBlank()) {
                 failedStaffAuthAttempts = 0
-                val body = res.body()!!
                 startStaffSession(
-                    userId = body.userId ?: "staff",
-                    role = body.role ?: "employee",
+                    userId = body.userId,
+                    role = body.role,
                     email = email.trim()
                 )
                 return true
@@ -1169,19 +1176,20 @@ class EspressoManager(
         customerName: String = "Cliente Autoservicio",
         discountCode: String? = null
     ): Boolean {
-        if (_cart.value.isEmpty()) return false
-        _isLoading.value = true
-        val itemsList = _cart.value.map { line ->
-            val key = if (line.isWeighted) "${line.item.id}@${line.calculatedSubtotalFormatted}" else line.item.id
-            key to line.quantity
-        }
-        val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, paymentMethod, customerName)
-        val attempt = attemptStore?.getOrStartAttempt(tenantId, cartHash)
-        val idempotencyKey = attempt?.idempotencyKey ?: UUID.randomUUID().toString()
-
+        val cart = _cart.value
+        if (cart.isEmpty() || !_isLoading.compareAndSet(false, true)) return false
+        var attempt: CheckoutAttempt? = null
         try {
+            val itemsList = cart.map { line ->
+                val key = if (line.isWeighted) "${line.item.id}@${line.calculatedSubtotalFormatted}" else line.item.id
+                key to line.quantity
+            }
+            val cartHash = CheckoutAttemptStore.computeCartHash(itemsList, paymentMethod, customerName)
+            attempt = attemptStore?.getOrStartAttempt(tenantId, cartHash)
+            val idempotencyKey = attempt?.idempotencyKey ?: UUID.randomUUID().toString()
+            val expressCash = paymentMethod == "cash" && tenantPreset == "express_retail"
             val request = CreateDirectOrderRequest(
-                items = _cart.value.map { line ->
+                items = cart.map { line ->
                     DirectOrderItemRequest(
                         kind = "item",
                         resourceId = line.item.id,
@@ -1193,7 +1201,11 @@ class EspressoManager(
                 customer = DirectOrderCustomerRequest(name = customerName),
                 notes = if (paymentMethod == "cash") "Pago en efectivo en mostrador" else null,
                 tender = if (paymentMethod == "cash") "cash" else null,
-                paymentStatus = if (paymentMethod == "cash") "pending" else null,
+                paymentStatus = when {
+                    expressCash -> "paid"
+                    paymentMethod == "cash" -> "pending"
+                    else -> null
+                },
                 discountCode = discountCode?.trim()?.ifBlank { null }
             )
 
@@ -1205,14 +1217,22 @@ class EspressoManager(
                     attemptStore?.clearConfirmedAttempt(tenantId)
                 }
 
-                val purchaseNum = order.purchaseNumber.toString()
+                val purchaseNum = order.purchaseNumber
+                _cart.value = emptyList()
+                _discountPreview.value = null
 
                 if (paymentMethod == "cash") {
+                    if (expressCash && (order.paymentStatus != "paid" || order.tender != "cash" || order.tenantId != tenantId)) {
+                        _statusMessage.value = "Pedido #$purchaseNum registrado sin confirmar el cobro. Consultá en caja."
+                        return false
+                    }
+                    val subtotal = cart.sumOf { it.lineTotal }
                     val ticketPayload = TicketPayload(
                         orderId = order.id,
                         purchaseNumber = purchaseNum,
                         tenant = tenantName,
-                        items = _cart.value.map { line ->
+                        currency = order.currency,
+                        items = cart.map { line ->
                             TicketItem(
                                 id = line.item.id,
                                 name = line.item.name,
@@ -1223,25 +1243,33 @@ class EspressoManager(
                             )
                         },
                         summary = TicketSummary(
-                            subtotal = totalAmount,
-                            total = order.total.toDoubleOrNull() ?: totalAmount
+                            subtotal = subtotal,
+                            total = order.total.toDoubleOrNull() ?: subtotal
                         )
                     )
-                    printerRouter?.printEspressoCashTicket(ticketPayload)
-                }
-
-                _cart.value = emptyList()
-                _discountPreview.value = null
-                _statusMessage.value = if (paymentMethod == "cash") {
-                    "¡Pedido #$purchaseNum creado! Acercate a caja a abonar en efectivo."
+                    val printFailed = try {
+                        printerRouter?.printEspressoCashTicket(ticketPayload)?.values?.any { it is PrintResult.Error } == true
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        true
+                    }
+                    _statusMessage.value = when {
+                        printFailed -> "Pedido #$purchaseNum registrado. Falló la impresión. Indicá el número en caja."
+                        !expressCash -> "¡Pedido #$purchaseNum creado! Acercate a caja a abonar en efectivo."
+                        order.fulfillmentStatus == "ready" -> "Venta #$purchaseNum registrada y lista para entregar. Entregá el efectivo en caja."
+                        else -> "Venta #$purchaseNum registrada. Entregá el efectivo en caja."
+                    }
                 } else {
-                    "¡Cobro confirmado! Ticket #$purchaseNum"
+                    _statusMessage.value = "¡Cobro confirmado! Ticket #$purchaseNum"
                 }
                 return true
             } else {
                 attempt?.let { attemptStore?.markAttemptUnknown(tenantId, it) }
                 _statusMessage.value = checkoutProblem(res, "Error al procesar el pedido.")
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(tag, "Checkout failed", e)
             attempt?.let { attemptStore?.markAttemptUnknown(tenantId, it) }

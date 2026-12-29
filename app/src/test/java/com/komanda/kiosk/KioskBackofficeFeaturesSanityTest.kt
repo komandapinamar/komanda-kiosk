@@ -100,15 +100,17 @@ class KioskBackofficeFeaturesSanityTest {
     }
 
     @Test
-    fun cashControl_embedsFullAnalyticsDashboard() {
+    fun cashControl_embedsRetailAnalyticsDashboard() {
         val content = source("src/main/java/com/komanda/kiosk/ui/BackofficeAnalytics.kt")
 
         assertTrue("Analytics must render revenue KPIs", content.contains("Facturación total"))
-        assertTrue("Analytics must render dwell metrics", content.contains("Tiempo en carta"))
+        assertTrue("Analytics must render cash receipts", content.contains("Cobros en efectivo"))
+        assertFalse("Retail excludes menu dwell metrics", content.contains("Tiempo en carta"))
         assertTrue("Analytics must render payment waterfall", content.contains("Cascada Mercado Pago"))
         assertTrue("Analytics must render top products", content.contains("Productos más vendidos"))
         assertTrue("Analytics must render peak hours", content.contains("Horarios con más trabajo"))
-        assertTrue("Analytics must render kitchen delays", content.contains("Demoras en cocina"))
+        assertTrue("Analytics must render the cash ledger", content.contains("Libro de caja (efectivo)"))
+        assertFalse("Retail excludes kitchen delays", content.contains("Demoras en cocina"))
         assertTrue("Analytics must render customer recurrence", content.contains("Clientes y promociones"))
     }
 
