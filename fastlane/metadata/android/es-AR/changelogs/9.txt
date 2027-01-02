@@ -1,0 +1,3 @@
+• Consultá las unidades vendidas y el detalle por producto desde Control de Caja.
+• Buscá productos o categorías y ordená el listado por unidades o importe.
+• Cobrá en efectivo y devolvé ventas desde el historial de Kiosk.
