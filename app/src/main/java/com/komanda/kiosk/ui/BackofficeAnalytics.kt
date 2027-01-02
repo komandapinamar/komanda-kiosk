@@ -90,7 +90,7 @@ fun BackofficeAnalyticsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(Modifier.weight(1f)) {
                     Text(
                         text = "Analíticas del negocio",
                         fontSize = 18.sp,
@@ -116,7 +116,7 @@ fun BackofficeAnalyticsSection(
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -125,6 +125,7 @@ fun BackofficeAnalyticsSection(
                     val selected = option == preset
                     Button(
                         onClick = { onPresetChange(option) },
+                        enabled = !isLoading,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = if (selected) KomandaTokens.AccentTertiary else KomandaTokens.SurfacePill,
                             contentColor = if (selected) KomandaTokens.AccentPrimary else Zinc300
@@ -171,6 +172,9 @@ fun BackofficeAnalyticsSection(
             }
 
             AnalyticsKpiCards(analytics)
+            analytics.productSales?.let { sales ->
+                ProductSalesSummary(sales, preset)
+            }
             AnalyticsKioskCashPanel(analytics)
             AnalyticsRevenueTimeline(analytics)
             AnalyticsProductsPanel(analytics)

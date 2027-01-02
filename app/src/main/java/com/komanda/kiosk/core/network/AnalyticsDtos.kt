@@ -244,6 +244,7 @@ data class DashboardAnalyticsDto(
     val financial: FinancialSummaryDto = FinancialSummaryDto(),
     val revenueTimeline: List<RevenueTimelineItemDto> = emptyList(),
     val topProducts: TopProductsDto = TopProductsDto(),
+    val productSales: List<TopProductDto>? = null,
     val kitchenDelays: KitchenDelaysDto? = null,
     val peakHoursHeatmap: PeakHoursHeatmapDto? = null,
     val unconvertedProducts: List<UnconvertedProductDto>? = null,

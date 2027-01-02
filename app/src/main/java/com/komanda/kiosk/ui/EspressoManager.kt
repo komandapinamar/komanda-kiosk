@@ -365,6 +365,8 @@ class EspressoManager(
         preset: AnalyticsRangePreset = _analyticsPreset.value,
         source: String = "all"
     ) {
+        if (_isAnalyticsLoading.value) return
+        if (preset != _analyticsPreset.value) _analytics.value = null
         _analyticsPreset.value = preset
         _isAnalyticsLoading.value = true
         _analyticsError.value = null
@@ -375,15 +377,19 @@ class EspressoManager(
                 from = from,
                 to = to,
                 granularity = granularity,
-                source = source
+                source = source,
+                includeProductSales = true
             )
             if (res.isSuccessful && res.body() != null) {
                 _analytics.value = res.body()
             } else if (res.code() == 403) {
+                _analytics.value = null
                 _analyticsError.value = "Las analíticas están disponibles solo para el rol Propietario."
             } else {
                 _analyticsError.value = "No se pudieron cargar las analíticas (HTTP ${res.code()})."
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Log.e(tag, "Failed to load analytics", e)
             _analyticsError.value = "Error de conexión al cargar las analíticas."
