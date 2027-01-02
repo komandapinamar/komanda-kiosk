@@ -257,14 +257,17 @@ open class FakeEspressoApi : KomandaApi {
 
     var analyticsResponse: DashboardAnalyticsDto = DashboardAnalyticsDto()
     var mockAnalyticsSuccess: Boolean = true
+    var productSalesRequested = false
 
     override suspend fun getDashboardAnalytics(
         tenantId: String,
         from: String?,
         to: String?,
         granularity: String?,
-        source: String?
+        source: String?,
+        includeProductSales: Boolean
     ): Response<DashboardAnalyticsDto> {
+        productSalesRequested = includeProductSales
         return if (mockAnalyticsSuccess) {
             Response.success(analyticsResponse)
         } else {
@@ -1020,6 +1023,7 @@ class EspressoManagerTest {
 
         manager.loadAnalytics(AnalyticsRangePreset.TODAY)
 
+        assertTrue(api.productSalesRequested)
         assertEquals("12345.00", manager.analytics.value?.financial?.totalRevenue)
         assertNull(manager.analyticsError.value)
     }
@@ -1027,9 +1031,11 @@ class EspressoManagerTest {
     @Test
     fun loadAnalytics_whenForbidden_setsOwnerOnlyError() = runTest {
         val api = FakeEspressoApi()
-        api.mockAnalyticsSuccess = false
         val manager = EspressoManager(tenantId = "tenant-1", tenantName = "Kiosco Express", api = api)
+        manager.loadAnalytics(AnalyticsRangePreset.LAST_7_DAYS)
+        assertNotNull(manager.analytics.value)
 
+        api.mockAnalyticsSuccess = false
         manager.loadAnalytics(AnalyticsRangePreset.LAST_7_DAYS)
 
         assertNull(manager.analytics.value)

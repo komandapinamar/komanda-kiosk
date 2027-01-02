@@ -133,7 +133,8 @@ interface KomandaApi {
         @Query("from") from: String? = null,
         @Query("to") to: String? = null,
         @Query("granularity") granularity: String? = null,
-        @Query("source") source: String? = null
+        @Query("source") source: String? = null,
+        @Query("includeProductSales") includeProductSales: Boolean
     ): Response<DashboardAnalyticsDto>
 
     @Headers("Content-Type: application/json")
